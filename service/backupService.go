@@ -90,10 +90,12 @@ func (b *BackupService) RestoreBackup(ctx *gin.Context, backupName string) {
 	clusterPath := path.Join(constant.HOME_PATH, ".klei/DoNotStarveTogether", cluster.ClusterName)
 	err := fileUtils.DeleteDir(clusterPath)
 	if err != nil {
+		log.Println("删除失败,", clusterPath, err)
 		return
 	}
 	err = zip.Unzip(filePath, clusterPath)
 	if err != nil {
+		log.Println("解压失败,", filePath, clusterPath, err)
 		return
 	}
 

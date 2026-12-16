@@ -5,6 +5,7 @@ import (
 	"dst-admin-go/internal/service/dstConfig"
 	"dst-admin-go/internal/service/flpatch"
 	"dst-admin-go/internal/service/levelConfig"
+	"dst-admin-go/internal/service/luajit"
 	"dst-admin-go/internal/service/moddownload"
 	"errors"
 	"fmt"
@@ -22,14 +23,16 @@ type LinuxProcess struct {
 	mu               sync.Mutex // 保护启动/停止操作，防止并发执行
 	patch            *flpatch.Service
 	repair           *moddownload.Service
+	luaJIT           *luajit.Service
 }
 
-func NewLinuxProcess(dstConfig dstConfig.Config, levelConfigUtils *levelConfig.LevelConfigUtils, patch *flpatch.Service, repair *moddownload.Service) *LinuxProcess {
+func NewLinuxProcess(dstConfig dstConfig.Config, levelConfigUtils *levelConfig.LevelConfigUtils, patch *flpatch.Service, repair *moddownload.Service, luaJIT *luajit.Service) *LinuxProcess {
 	return &LinuxProcess{
 		dstConfig:        dstConfig,
 		levelConfigUtils: levelConfigUtils,
 		patch:            patch,
 		repair:           repair,
+		luaJIT:           luaJIT,
 	}
 }
 
@@ -51,7 +54,20 @@ func (p *LinuxProcess) Start(clusterName, levelName string) error {
 	if err != nil {
 		return err
 	}
+	if err := p.ensureLuaJIT(clusterName); err != nil {
+		return err
+	}
 	return p.launchLevel(clusterName, levelName)
+}
+
+func (p *LinuxProcess) ensureLuaJIT(clusterName string) error {
+	if p.luaJIT == nil {
+		return nil
+	}
+	if err := p.luaJIT.Ensure(clusterName); err != nil {
+		return fmt.Errorf("LuaJIT 运行环境准备失败: %w", err)
+	}
+	return nil
 }
 
 func (p *LinuxProcess) launchLevel(clusterName, levelName string) error {
@@ -72,20 +88,7 @@ func (p *LinuxProcess) launchLevel(clusterName, levelName string) error {
 		return err
 	}
 	sessionName := p.SessionName(clusterName, levelName)
-	binDir := "bin64"
-	executable := "./dontstarve_dedicated_server_nullrenderer_x64"
-	prefix := []string{}
-	switch bin {
-	case 64:
-	case 100:
-		executable += "_luajit"
-	case 86:
-		prefix = append(prefix, "box86")
-	case 2664:
-		prefix = append(prefix, "box64")
-	default:
-		binDir, executable = "bin", "./dontstarve_dedicated_server_nullrenderer"
-	}
+	binDir, executable, prefix := launchTarget(bin)
 	args := []string{"-d", "-m", "-S", sessionName}
 	if managed {
 		args = append(args, "env")
@@ -107,6 +110,26 @@ func (p *LinuxProcess) launchLevel(clusterName, levelName string) error {
 	cmd.Dir = filepath.Join(dstInstallDir, binDir)
 	log.Println("正在启动世界", "cluster:", clusterName, "level:", levelName, "补丁由面板管理:", managed)
 	return cmd.Run()
+}
+
+func launchTarget(bin int) (binDir, executable string, prefix []string) {
+	binDir = "bin64"
+	executable = "./dontstarve_dedicated_server_nullrenderer_x64"
+	switch bin {
+	case 64:
+	case 100:
+		executable += "_luajit"
+	case 132:
+		binDir = "bin"
+		executable = "./dontstarve_dedicated_server_nullrenderer_luajit"
+	case 86:
+		prefix = append(prefix, "box86")
+	case 2664:
+		prefix = append(prefix, "box64")
+	default:
+		binDir, executable = "bin", "./dontstarve_dedicated_server_nullrenderer"
+	}
+	return binDir, executable, prefix
 }
 
 func (p *LinuxProcess) shutdownLevel(clusterName, levelName string) error {
@@ -176,6 +199,9 @@ func (p *LinuxProcess) StartAll(clusterName string) error {
 	}
 	err := p.stopAll(clusterName)
 	if err != nil {
+		return err
+	}
+	if err := p.ensureLuaJIT(clusterName); err != nil {
 		return err
 	}
 	config, err := p.levelConfigUtils.GetLevelConfig(clusterName)

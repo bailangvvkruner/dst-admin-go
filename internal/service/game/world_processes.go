@@ -8,6 +8,12 @@ import (
 	"strings"
 )
 
+// isDstNullRendererProcess also matches the _1 real binary used by LD_PRELOAD
+// launchers (LuaJIT wrappers rename the stock executable and exec it).
+func isDstNullRendererProcess(name string) bool {
+	return strings.HasPrefix(name, "dontstarve_dedicated_server_nullrenderer")
+}
+
 // LinuxWorldProcesses matches complete argv values rather than fixed ps columns.
 func LinuxWorldProcesses(cluster string) (map[string]DstPsAux, error) {
 	output, err := exec.Command("ps", "-eo", "pid=,pcpu=,pmem=,vsz=,rss=").Output()
@@ -28,9 +34,7 @@ func LinuxWorldProcesses(cluster string) (map[string]DstPsAux, error) {
 			continue // A process may exit between the snapshot and this read.
 		}
 		args := strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
-		switch filepath.Base(args[0]) {
-		case "dontstarve_dedicated_server_nullrenderer", "dontstarve_dedicated_server_nullrenderer_x64", "dontstarve_dedicated_server_nullrenderer_x64_luajit":
-		default:
+		if len(args) == 0 || !isDstNullRendererProcess(filepath.Base(args[0])) {
 			continue
 		}
 		var processCluster, shard string

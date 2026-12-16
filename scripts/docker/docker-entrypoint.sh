@@ -70,6 +70,23 @@ done
 echo "SteamCMD installed at $steam_cmd_path"
 echo "SteamDST server installed at $steam_dst_server"
 
+# 如果面板配置为 LuaJIT 启动模式且启动器尚未安装，使用镜像内置的
+# 32 位安装包（或在线安装）自动安装并自检。已安装时直接跳过，避免每次
+# 重启都重复改写启动器。
+if [ -f "$data_dir/dst_config" ] && [ -x /app/install-luajit.sh ]; then
+  cfg_bin="$(sed -n 's/^bin=//p' "$data_dir/dst_config" | head -n1 | tr -d ' \r')"
+  lua_arch=""
+  lua_launcher=""
+  case "$cfg_bin" in
+    132) lua_arch=32; lua_launcher="$steam_dst_server/bin/dontstarve_dedicated_server_nullrenderer_luajit" ;;
+    100|200) lua_arch=64; lua_launcher="$steam_dst_server/bin64/dontstarve_dedicated_server_nullrenderer_x64_luajit" ;;
+  esac
+  if [ -n "$lua_arch" ] && [ ! -x "$lua_launcher" ]; then
+    echo "LuaJIT launcher missing for bin=$cfg_bin, installing (arch=$lua_arch) ..."
+    bash /app/install-luajit.sh --arch "$lua_arch" --hide --selftest --no-set-bin \
+      || echo "Warning: LuaJIT auto-install failed; the panel will retry when starting a world"
+  fi
+fi
 
 cd /app
 exec ./dst-admin-go

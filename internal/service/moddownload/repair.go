@@ -82,8 +82,8 @@ func (s *Service) replace(clusterName string, force bool) error {
 		source, target, staged string
 	}
 	libs := []library{
-		{source: filepath.Join(config.Steamcmd, "linux32", "steamclient.so"), target: filepath.Join(installDir, "bin", "steamclient.so")},
-		{source: filepath.Join(config.Steamcmd, "linux64", "steamclient.so"), target: filepath.Join(installDir, "bin64", "steamclient.so")},
+		{source: filepath.Join(config.Steamcmd, "linux32", "steamclient.so"), target: filepath.Join(installDir, "bin", "lib32", "steamclient.so")},
+		{source: filepath.Join(config.Steamcmd, "linux64", "steamclient.so"), target: filepath.Join(installDir, "bin64", "lib64", "steamclient.so")},
 	}
 	defer func() {
 		for _, lib := range libs {

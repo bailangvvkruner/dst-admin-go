@@ -43,14 +43,14 @@ func (p *PlayerService) GetPlayerList(clusterName string, levelName string, game
 		return make([]PlayerInfo, 0)
 	}
 
-	id := strconv.FormatInt(time.Now().Unix(), 10)
+	id := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	command := ""
 	if levelName == "#ALL_LEVEL" {
 		levelName = "Master"
-		command = "for i, v in ipairs(TheNet:GetClientTable()) do  print(string.format(\\\"player: {[%s] [%d] [%s] [%s] [%s] [%s]} \\\", " + "'" + id + "'" + ",i-1, string.format('%03d', v.playerage), v.userid, v.name, v.prefab)) end"
+		command = "for i, v in ipairs(TheNet:GetClientTable()) do  print(string.format(\"player: {[%s] [%d] [%s] [%s] [%s] [%s]} \", " + "'" + id + "'" + ",i-1, string.format('%03d', v.playerage), v.userid, v.name, v.prefab)) end"
 	} else {
-		command = "for i, v in ipairs(AllPlayers) do print(string.format(\\\"player: {[%d] [%d] [%d] [%s] [%s] [%s]} \\\", " + id + ",i,v.components.age:GetAgeInDays(), v.userid, v.name, v.prefab)) end"
+		command = "for i, v in ipairs(AllPlayers) do print(string.format(\"player: {[%d] [%d] [%d] [%s] [%s] [%s]} \", " + id + ",i,v.components.age:GetAgeInDays(), v.userid, v.name, v.prefab)) end"
 	}
 
 	err := gameProcess.Command(clusterName, levelName, command)
@@ -60,11 +60,32 @@ func (p *PlayerService) GetPlayerList(clusterName string, levelName string, game
 		return make([]PlayerInfo, 0)
 	}
 
-	time.Sleep(time.Duration(1) * time.Second)
-
-	// 读取日志
+	// 读取日志，轮询等待本次命令的回显/输出出现（最多 2 秒）
 	serverLogPath := p.archive.ServerLogPath(clusterName, levelName)
-	dstLogs, err := fileUtils.ReverseRead(serverLogPath, 1000)
+	var dstLogs []string
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		dstLogs, err = fileUtils.ReverseRead(serverLogPath, 1000)
+		found := false
+		if err == nil {
+			for _, line := range dstLogs {
+				if strings.Contains(line, id) {
+					found = true
+					break
+				}
+			}
+		}
+		if found {
+			// 给同一批输出留出落盘时间
+			time.Sleep(100 * time.Millisecond)
+			dstLogs, err = fileUtils.ReverseRead(serverLogPath, 1000)
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	playerInfoList := make([]PlayerInfo, 0)
 
 	for _, line := range dstLogs {

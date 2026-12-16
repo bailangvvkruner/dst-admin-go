@@ -394,9 +394,7 @@ func runningProcesses(cluster, dir string) ([]Process, error) {
 		if len(args) == 0 {
 			continue
 		}
-		switch filepath.Base(args[0]) {
-		case "dontstarve_dedicated_server_nullrenderer_x64", "dontstarve_dedicated_server_nullrenderer_x64_luajit":
-		default:
+		if !strings.HasPrefix(filepath.Base(args[0]), "dontstarve_dedicated_server_nullrenderer_x64") {
 			continue
 		}
 		getArg := func(key string) string {

@@ -16,6 +16,7 @@ import (
 	"dst-admin-go/internal/service/level"
 	"dst-admin-go/internal/service/levelConfig"
 	"dst-admin-go/internal/service/login"
+	"dst-admin-go/internal/service/luajit"
 	"dst-admin-go/internal/service/mod"
 	"dst-admin-go/internal/service/moddownload"
 	"dst-admin-go/internal/service/player"
@@ -122,12 +123,13 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	// service
 	dstConfigService := dstConfig.NewDstConfig(db)
 	modDownloadService := moddownload.NewService(dstConfigService, cfg.DataDir)
-	updateService := update.NewUpdateService(dstConfigService, modDownloadService)
+	luaJITService := luajit.NewService(dstConfigService)
+	updateService := update.NewUpdateService(dstConfigService, modDownloadService, luaJITService)
 	resolverService, _ := archive.NewPathResolver(dstConfigService)
 	loginService := login.NewLoginService(cfg)
 	levelConfigUtils := levelConfig.NewLevelConfigUtils(resolverService)
 	patchService := flpatch.NewService(dstConfigService)
-	gameProcess := game.NewGame(dstConfigService, levelConfigUtils, patchService, modDownloadService)
+	gameProcess := game.NewGame(dstConfigService, levelConfigUtils, patchService, modDownloadService, luaJITService)
 
 	gameConfigService := gameConfig.NewGameConfig(resolverService, levelConfigUtils)
 	backupService := backup.NewBackupService(resolverService, dstConfigService, gameProcess)
@@ -145,6 +147,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	//  handler
 	updateHandler := handler.NewUpdateHandler(updateService)
 	gameHandler := handler.NewGameHandler(gameProcess, levelService, gameArchiveService, levelConfigUtils, resolverService)
+	luaJITHandler := handler.NewLuaJITHandler(luaJITService)
 	gameConfigHandler := handler.NewGameConfigHandler(gameConfigService)
 	dstConfigHandler := handler.NewDstConfigHandler(dstConfigService, resolverService)
 	loginHandler := handler.NewLoginHandler(loginService)
@@ -166,6 +169,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 
 	//  route
 	updateHandler.RegisterRoute(router)
+	luaJITHandler.RegisterRoute(router)
 	handler.NewModDownloadHandler(modDownloadService).RegisterRoute(router)
 	gameHandler.RegisterRoute(router)
 	gameConfigHandler.RegisterRoute(router)

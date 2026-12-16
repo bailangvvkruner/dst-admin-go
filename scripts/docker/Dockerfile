@@ -69,6 +69,9 @@ RUN if [ "$BAKE_GAME_SERVER" = "true" ]; then \
 COPY docker_dst_config /app/docker_dst_config.default
 COPY dist /app/dist
 COPY static /app/static
+COPY install-luajit.sh /app/install-luajit.sh
+COPY packages /app/packages
+RUN chmod 755 /app/install-luajit.sh
 
 # 内嵌源配置信息
 # 控制面板访问的端口

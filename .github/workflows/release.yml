@@ -17,6 +17,8 @@ env:
   # and upstream automatically builds the upstream frontend.
   FRONTEND_REPO: ${{ vars.FRONTEND_REPO || format('{0}/dst-manage-web2', github.repository_owner) }}
   FRONTEND_REF: ${{ vars.FRONTEND_REF || 'main' }}
+  # Baked into the container image so 32-bit LuaJIT installs work offline.
+  LUAJIT_X86_PACKAGE_URL: https://github.com/bailangvvkruner/DontStarveLuaJIT2/releases/download/preview-49721099639-5ccd530/linux_x86_Mod.zip
 
 jobs:
   frontend:
@@ -149,6 +151,9 @@ jobs:
         run: |
           cp -r static scripts/docker/static
           cp config.yml scripts/docker/config.yml
+          cp scripts/install-luajit.sh scripts/docker/install-luajit.sh
+          mkdir -p scripts/docker/packages
+          curl -fsSL --retry 3 -o scripts/docker/packages/linux_x86_Mod.zip "$LUAJIT_X86_PACKAGE_URL"
 
       - name: Docker meta
         id: meta

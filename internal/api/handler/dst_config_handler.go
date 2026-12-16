@@ -73,6 +73,14 @@ func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
 		ctx.JSON(400, gin.H{"error": "Invalid request body"})
 		return
 	}
+	if !dstConfig.IsSupportedBin(config.Bin) {
+		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "不支持的 bin 启动模式"})
+		return
+	}
+	if dstConfig.IsLuaJIT(config.Bin) && runtime.GOOS != "linux" {
+		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "LuaJIT 启动模式仅支持 Linux"})
+		return
+	}
 	if dstConfig.PerformancePatchEnabled(config.Bin) && (runtime.GOOS != "linux" || runtime.GOARCH != "amd64") {
 		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "性能补丁启动模式仅支持 Linux x86-64"})
 		return

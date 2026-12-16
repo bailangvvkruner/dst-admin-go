@@ -56,104 +56,61 @@ func (o *OneDstConfig) kleiBasePath(config DstConfig) string {
 	)
 }
 
-func (o *OneDstConfig) GetDstConfig(clusterName string) (DstConfig, error) {
+func parseDstConfig(data []string) DstConfig {
 	dstConfig := DstConfig{}
+	for _, value := range data {
+		line := strings.TrimSpace(strings.TrimRight(value, "\r"))
+		if line == "" {
+			continue
+		}
+		key, rawValue, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val := strings.TrimSpace(strings.ReplaceAll(rawValue, "\\n", ""))
+		switch key {
+		case "steamcmd":
+			dstConfig.Steamcmd = val
+		case "force_install_dir":
+			dstConfig.Force_install_dir = val
+		case "donot_starve_server_directory":
+			dstConfig.DoNotStarveServerDirectory = val
+		case "persistent_storage_root":
+			dstConfig.Persistent_storage_root = val
+		case "cluster":
+			dstConfig.Cluster = val
+		case "backup":
+			dstConfig.Backup = val
+		case "mod_download_path":
+			dstConfig.Mod_download_path = val
+		case "bin":
+			bin, _ := strconv.ParseInt(val, 10, 64)
+			dstConfig.Bin = int(bin)
+		case "beta":
+			beta, _ := strconv.ParseInt(val, 10, 64)
+			dstConfig.Beta = int(beta)
+		case "ugc_directory":
+			dstConfig.Ugc_directory = val
+		case "conf_dir":
+			dstConfig.Conf_dir = val
+		}
+	}
+	return dstConfig
+}
 
+func (o *OneDstConfig) GetDstConfig(clusterName string) (DstConfig, error) {
 	//判断是否存在，不存在创建一个
 	if !fileUtils.Exists(o.dstConfigPath) {
 		if err := fileUtils.CreateFile(o.dstConfigPath); err != nil {
-			return dstConfig, err
+			return DstConfig{}, err
 		}
 	}
 	data, err := fileUtils.ReadLnFile(o.dstConfigPath)
 	if err != nil {
-		return dstConfig, err
+		return DstConfig{}, err
 	}
-	for _, value := range data {
-		if value == "" {
-			continue
-		}
-		// TODO 这里解析有问题，如果路径含有 steamcmd 就会存在问题
-		if strings.Contains(value, "steamcmd=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Steamcmd = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "force_install_dir=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Force_install_dir = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "donot_starve_server_directory=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.DoNotStarveServerDirectory = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "persistent_storage_root=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Persistent_storage_root = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "cluster=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Cluster = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "backup=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Backup = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "mod_download_path=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Mod_download_path = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "bin=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				bin, _ := strconv.ParseInt(strings.Replace(s, "\\n", "", -1), 10, 64)
-				dstConfig.Bin = int(bin)
-			}
-		}
-		if strings.Contains(value, "beta=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				beta, _ := strconv.ParseInt(strings.Replace(s, "\\n", "", -1), 10, 64)
-				dstConfig.Beta = int(beta)
-			}
-		}
-		if strings.Contains(value, "ugc_directory=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Ugc_directory = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-		if strings.Contains(value, "conf_dir=") {
-			split := strings.Split(value, "=")
-			if len(split) > 1 {
-				s := strings.TrimSpace(split[1])
-				dstConfig.Conf_dir = strings.Replace(s, "\\n", "", -1)
-			}
-		}
-	}
+	dstConfig := parseDstConfig(data)
 	// 设置默认值，与饥荒本体 -cluster 参数的默认值 "Cluster_1" 保持一致，
 	// 方便直接迁移使用原版默认目录名的已有存档
 	if dstConfig.Cluster == "" {

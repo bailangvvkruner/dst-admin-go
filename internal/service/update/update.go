@@ -36,7 +36,7 @@ func GetBaseUpdateCmd(cluster dstConfig.DstConfig) string {
 	steamCmdPath = filepath.Clean(steamCmdPath)
 
 	// 构建基本命令
-	baseCmd := "+login anonymous +force_install_dir %s +app_update 343050"
+	baseCmd := "+force_install_dir %s +login anonymous +app_update 343050"
 	if cluster.Beta == 1 {
 		baseCmd += " -beta updatebeta"
 	}

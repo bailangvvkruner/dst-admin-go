@@ -43,7 +43,7 @@ Imagen basada en **Debian 12 (bookworm-slim)**, `bin=132` por defecto y paquete 
 ```yaml
 services:
   dst-admin-go:
-    image: dst-admin-go:local-1.6.4-debian
+    image: dst-admin-go:latest
     container_name: dst-admin-go
     init: true
     network_mode: host
@@ -90,7 +90,7 @@ Más detalles en [scripts/docker/README.md](scripts/docker/README.md) y [docs/32
 ```bash
 bash scripts/build_linux.sh
 cd scripts/docker
-docker build --network host -t dst-admin-go:local-1.6.4-debian .
+docker build --network host -t dst-admin-go:latest .
 ```
 
 ## Desarrollo y pruebas

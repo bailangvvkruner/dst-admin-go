@@ -32,7 +32,7 @@
 ```yaml
 services:
   dst-admin-go:
-    image: dst-admin-go:local-1.6.4-debian
+    image: dst-admin-go:latest
     container_name: dst-admin-go
     init: true
     network_mode: host
@@ -106,7 +106,7 @@ cd ../dst-admin-go-web && npm ci && npm run build
 
 # 3. 准备构建上下文后构建
 cd scripts/docker
-docker build --network host -t dst-admin-go:local-1.6.4-debian .
+docker build --network host -t dst-admin-go:latest .
 ```
 
 ### GitHub Actions 发布（GHCR）

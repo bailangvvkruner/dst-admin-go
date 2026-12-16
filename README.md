@@ -44,7 +44,7 @@
 ```yaml
 services:
   dst-admin-go:
-    image: dst-admin-go:local-1.6.4-debian
+    image: dst-admin-go:latest
     container_name: dst-admin-go
     init: true
     network_mode: host
@@ -98,7 +98,7 @@ docker compose up -d
 bash scripts/build_linux.sh
 cd scripts/docker
 # 将前端 dist、static、config.yml、install-luajit.sh、packages/linux_x86_Mod.zip 放进当前目录
-docker build --network host -t dst-admin-go:local-1.6.4-debian .
+docker build --network host -t dst-admin-go:latest .
 ```
 
 ## 开发与测试

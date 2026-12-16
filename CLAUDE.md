@@ -65,7 +65,7 @@ npm run build
 
 # 容器（构建上下文需包含 dist/static/config.yml/install-luajit.sh/packages）
 cd scripts/docker
-docker build --network host -t dst-admin-go:local-1.6.4-debian .
+docker build --network host -t dst-admin-go:latest .
 ```
 
 在无本地 Go 的机器上，可通过远程/构建机上的 Go 1.24 工具链执行 `go test ./...` 与 `go build`；测试须覆盖所有包。前端构建后检查 `dist/assets/index-*.js` 是否包含新文案。

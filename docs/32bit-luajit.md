@@ -35,7 +35,7 @@ persistent_storage_root=/app/data
 ```yaml
 services:
   dst-admin-go:
-    image: dst-admin-go:local-1.6.4-debian
+    image: dst-admin-go:latest
     container_name: dst-admin-go
     init: true
     network_mode: host
@@ -71,7 +71,7 @@ services:
 ```bash
 # 在仓库根目录准备脚本/包/前端 dist 后：
 cd scripts/docker
-docker build --network host -t dst-admin-go:local-1.6.4-debian .
+docker build --network host -t dst-admin-go:latest .
 ```
 
 ## 更新游戏后恢复 LuaJIT 与隐藏

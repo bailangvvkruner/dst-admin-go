@@ -6,6 +6,7 @@ import (
 	"dst-admin-go/internal/pkg/response"
 	"dst-admin-go/internal/service/dstConfig"
 	"dst-admin-go/internal/service/mod"
+	"dst-admin-go/internal/service/modhide"
 	"encoding/json"
 	"log"
 	"strconv"
@@ -16,12 +17,35 @@ import (
 type ModHandler struct {
 	modService *mod.ModService
 	dstConfig  dstConfig.Config
+	hideMods   *modhide.Service
 }
 
 func NewModHandler(modService *mod.ModService, dstConfig dstConfig.Config) *ModHandler {
 	return &ModHandler{
 		modService: modService,
 		dstConfig:  dstConfig,
+		hideMods:   modhide.NewService(dstConfig),
+	}
+}
+
+// applyModHide 在面板下载/更新模组后立即应用隐藏规则，避免新 modinfo 暴露。
+func (h *ModHandler) applyModHide(clusterName string) {
+	if h.hideMods == nil {
+		return
+	}
+	result, err := h.hideMods.Hide(clusterName)
+	if err != nil {
+		log.Printf("模组操作后自动隐藏失败: %v", err)
+		return
+	}
+	if result.Disabled {
+		return
+	}
+	if len(result.Hidden) > 0 {
+		log.Printf("模组操作后自动隐藏完成: %d 个文件", len(result.Hidden))
+	}
+	if len(result.Errors) > 0 {
+		log.Printf("模组操作后自动隐藏部分失败: %v", result.Errors)
 	}
 }
 
@@ -89,6 +113,7 @@ func (h *ModHandler) GetModInfo(ctx *gin.Context) {
 		response.FailWithMessage("模组下载失败: "+err.Error(), ctx)
 		return
 	}
+	h.applyModHide(clusterName)
 
 	var modConfig map[string]interface{}
 	_ = json.Unmarshal([]byte(modinfo.ModConfig), &modConfig)
@@ -170,6 +195,7 @@ func (h *ModHandler) UpdateAllModInfos(ctx *gin.Context) {
 		response.FailWithMessage("更新失败: "+err.Error(), ctx)
 		return
 	}
+	h.applyModHide(clusterName)
 
 	response.OkWithMessage("更新成功", ctx)
 }
@@ -290,6 +316,7 @@ func (h *ModHandler) UpdateMod(ctx *gin.Context) {
 		response.FailWithMessage("模组更新失败: "+err.Error(), ctx)
 		return
 	}
+	h.applyModHide(clusterName)
 
 	var modConfig map[string]interface{}
 	_ = json.Unmarshal([]byte(modinfo.ModConfig), &modConfig)
@@ -354,6 +381,7 @@ func (h *ModHandler) AddModInfoFile(ctx *gin.Context) {
 		response.FailWithMessage("添加模组失败: "+err.Error(), ctx)
 		return
 	}
+	h.applyModHide(clusterName)
 
 	response.OkWithMessage("添加成功", ctx)
 }

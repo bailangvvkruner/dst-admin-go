@@ -90,7 +90,7 @@ docker build --network host -t dst-admin-go:local-1.6.4-debian .
    docker exec dst-admin-go bash /app/install-luajit.sh --arch 32 --hide --selftest --no-set-bin
    ```
 
-4. 启动世界。面板会在 `Start`/`StartAll` 前自动执行模组隐藏（见 [mod-hiding.md](mod-hiding.md)），无需手动改 `modinfo.lua`。
+4. 启动世界。面板会在 `Start`/`StartAll` 前自动执行模组隐藏（见 [mod-hiding.md](mod-hiding.md)），无需手动改 `modinfo.lua`。系统设置中的“自动隐藏模组”开关对应 `dst_config` 的 `hide_mods`（默认开启）；保存模组设置或更新模组后也会立即隐藏。
 5. 验证两个分片：
 
    ```text

@@ -6,6 +6,9 @@ import (
 	"dst-admin-go/internal/pkg/response"
 	"dst-admin-go/internal/service/archive"
 	"dst-admin-go/internal/service/dstConfig"
+	"dst-admin-go/internal/service/modhide"
+	"encoding/json"
+	"log"
 	"net/http"
 	"runtime"
 
@@ -15,12 +18,14 @@ import (
 type DstConfigHandler struct {
 	dstConfig dstConfig.Config
 	archive   *archive.PathResolver
+	hideMods  *modhide.Service
 }
 
 func NewDstConfigHandler(dstConfig dstConfig.Config, archive *archive.PathResolver) *DstConfigHandler {
 	return &DstConfigHandler{
 		dstConfig: dstConfig,
 		archive:   archive,
+		hideMods:  modhide.NewService(dstConfig),
 	}
 }
 
@@ -68,10 +73,24 @@ func (h *DstConfigHandler) GetDstConfig(ctx *gin.Context) {
 // @Success 200 {object} response.Response
 // @Router /api/game/dst/config [post]
 func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
-	config := dstConfig.DstConfig{}
-	if err := ctx.ShouldBindJSON(&config); err != nil {
+	rawBody, err := ctx.GetRawData()
+	if err != nil {
 		ctx.JSON(400, gin.H{"error": "Invalid request body"})
 		return
+	}
+	config := dstConfig.DstConfig{}
+	if err := json.Unmarshal(rawBody, &config); err != nil {
+		ctx.JSON(400, gin.H{"error": "Invalid request body"})
+		return
+	}
+	// 旧前端可能不发送 hide_mods；未提供时保留原值，避免意外关闭自动隐藏。
+	var rawFields map[string]json.RawMessage
+	if json.Unmarshal(rawBody, &rawFields) == nil {
+		if _, ok := rawFields["hide_mods"]; !ok {
+			if oldConfig, err := h.dstConfig.GetDstConfig(context.GetClusterName(ctx)); err == nil {
+				config.Hide_mods = oldConfig.Hide_mods
+			}
+		}
 	}
 	if !dstConfig.IsSupportedBin(config.Bin) {
 		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "不支持的 bin 启动模式"})
@@ -85,7 +104,7 @@ func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "性能补丁启动模式仅支持 Linux x86-64"})
 		return
 	}
-	err := h.dstConfig.SaveDstConfig(context.GetClusterName(ctx), config)
+	err = h.dstConfig.SaveDstConfig(context.GetClusterName(ctx), config)
 	if err != nil {
 		ctx.JSON(http.StatusOK, response.Response{
 			Code: 500,
@@ -96,6 +115,13 @@ func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
 	}
 	clusterPath := h.archive.ClusterPath(config.Cluster)
 	collect.Collector.ReCollect(clusterPath, config.Cluster)
+	if config.Hide_mods && h.hideMods != nil {
+		if result, hideErr := h.hideMods.Hide(context.GetClusterName(ctx)); hideErr != nil {
+			log.Printf("保存设置后自动隐藏模组失败: %v", hideErr)
+		} else if len(result.Hidden) > 0 {
+			log.Printf("保存设置后自动隐藏模组完成: %d 个文件", len(result.Hidden))
+		}
+	}
 	ctx.JSON(http.StatusOK, response.Response{
 		Code: 200,
 		Msg:  "DstConfig saved successfully",

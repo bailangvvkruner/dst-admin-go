@@ -29,3 +29,19 @@ func TestParseDstConfigHandlesEqualsAndExactKeys(t *testing.T) {
 		t.Fatalf("Conf_dir = %q", got.Conf_dir)
 	}
 }
+
+func TestParseDstConfigHideModsDefaultsAndParses(t *testing.T) {
+	if got := parseDstConfig([]string{"bin=132"}); !got.Hide_mods {
+		t.Fatalf("missing hide_mods should default to true")
+	}
+	for _, raw := range []string{"1", "true", "TRUE", "yes", "on"} {
+		if got := parseDstConfig([]string{"hide_mods=" + raw}); !got.Hide_mods {
+			t.Errorf("hide_mods=%s should be true", raw)
+		}
+	}
+	for _, raw := range []string{"0", "false", "FALSE", "no", "off"} {
+		if got := parseDstConfig([]string{"hide_mods=" + raw}); got.Hide_mods {
+			t.Errorf("hide_mods=%s should be false", raw)
+		}
+	}
+}

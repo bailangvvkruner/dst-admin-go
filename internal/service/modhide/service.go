@@ -49,10 +49,11 @@ type Service struct {
 }
 
 type Result struct {
-	GameDir string   `json:"game_dir"`
-	Hidden  []string `json:"hidden"`
-	Skipped []string `json:"skipped"`
-	Errors  []string `json:"errors,omitempty"`
+	GameDir  string   `json:"game_dir"`
+	Disabled bool     `json:"disabled,omitempty"`
+	Hidden   []string `json:"hidden"`
+	Skipped  []string `json:"skipped"`
+	Errors   []string `json:"errors,omitempty"`
 }
 
 func NewService(config dstConfig.Config) *Service {
@@ -86,6 +87,10 @@ func (s *Service) Hide(clusterName string) (Result, error) {
 	result := Result{GameDir: game}
 	if game == "" {
 		return result, fmt.Errorf("未配置游戏安装目录 force_install_dir")
+	}
+	if !cfg.Hide_mods {
+		result.Disabled = true
+		return result, nil
 	}
 	files := collectModInfoFiles(cfg, game, clusterName)
 	for _, path := range files {

@@ -34,13 +34,21 @@
 
 ## 本面板的自动化实现（修好后的用法）
 
-面板已把上述铁律固化到后端 `internal/service/modhide`：
+面板已把上述铁律固化到后端 `internal/service/modhide`，并在系统设置提供开关：
 
-- **触发时机**：`LinuxProcess.Start()` 与 `StartAll()` 在 `repair.Ensure()`、`ensureLuaJIT()` 之后、真正启动 `screen` 之前自动执行 `modhide.Service.Hide(clusterName)`。
+- **后台开关**：`dst_config` 的 `hide_mods`（默认 `true`，旧配置缺少此项时自动视为开启），前端路径：**系统设置 → 饥荒配置 → 自动隐藏模组（纯净无 Mod 服务器）**；API 字段 `hide_mods`。
+  - 开启：启动世界前、保存饥荒配置、保存模组配置（`PUT /api/cluster/level`）、下载/更新/手动添加模组后都会立即应用隐藏。
+  - 关闭：停止后续自动应用；已经写入 `modinfo.lua` 的隐藏字段不会自动还原（重新开启后立即再次隐藏）。
+
+- **触发时机**：
+  - `LinuxProcess.Start()` 与 `StartAll()`：在 `repair.Ensure()`、`ensureLuaJIT()` 之后、真正启动 `screen` 之前；
+  - 面板保存模组配置（`LevelService.UpdateLevels` / `UpdateLevel`）之后立即执行，不需要重启世界；
+  - 面板下载/更新/添加模组（`ModHandler.GetModInfo` / `UpdateMod` / `UpdateAllModInfos` / `AddModInfoFile`）之后立即执行；
+  - 保存 `dst_config` 且 `hide_mods=true` 时立即执行（关闭开关则跳过）。
 - **扫描范围**：本地 `mods/`、当前集群所有分片的 `ugc_mods/`、`mod_download_path` 下的工坊缓存；路径去重、幂等写入。
 - **跳过规则**：`all_clients_require_mod = true` 的模组自动跳过并记录日志，不破坏需要客户端同步的模组。
 - **保留原格式**：只替换有效的赋值行，保留注释、行尾与 CRLF；缺失字段按 `all_clients_require_mod` / `api_version` / `dst_compatible` 后插入。
-- **无需手动操作**：重启世界/面板启动世界时自动隐藏；无需再执行 `sed`、也无需依赖 `/root/dsluajit-oneclick.sh`。
+- **无需手动操作**：启动世界、页面保存模组设置/更新模组时自动隐藏；无需再执行 `sed`、也无需依赖 `/root/dsluajit-oneclick.sh`。关闭开关后若需恢复原字段只能由模组更新覆盖或手动修改。
 
 > 如果手动安装或换用其它启动方式（不经过本面板），仍需在启动前对上述所有 `modinfo.lua` 副本应用同一组字段。
 

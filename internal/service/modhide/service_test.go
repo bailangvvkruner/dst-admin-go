@@ -58,6 +58,7 @@ func TestHideAppliesIronRuleToLocalUgcAndCache(t *testing.T) {
 	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
 		Force_install_dir: game,
 		Mod_download_path: cache,
+		Hide_mods:         true,
 	}})
 	result, err := svc.Hide("MyDediServer")
 	if err != nil {
@@ -119,5 +120,32 @@ func TestHideAppliesIronRuleToLocalUgcAndCache(t *testing.T) {
 	}
 	if len(second.Hidden) != 0 {
 		t.Fatalf("second hide should be idempotent, changed: %v", second.Hidden)
+	}
+}
+
+func TestHideCanBeDisabledByConfig(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "dst")
+	path := filepath.Join(game, "mods", "Demo", "modinfo.lua")
+	original := "name = \"Demo\"\nall_clients_require_mod = false\n"
+	writeModInfo(t, path, original)
+
+	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Hide_mods:         false,
+	}})
+	result, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Disabled {
+		t.Fatalf("expected result to be marked disabled")
+	}
+	if len(result.Hidden) != 0 {
+		t.Fatalf("disabled hide must not change files, got %v", result.Hidden)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != original {
+		t.Fatalf("disabled hide modified file:\n%s", string(data))
 	}
 }

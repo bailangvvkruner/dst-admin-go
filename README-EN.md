@@ -32,7 +32,7 @@ The most important rule of this fork. Full details: [docs/mod-hiding.md](docs/mo
 - **32-bit LuaJIT management**: `bin=132` (x86 LuaJIT), `bin=32` (stock 32-bit), status detection, one-click install/repair, self-test, hide.
 - **Bundled 32-bit package**: `/app/packages/linux_x86_Mod.zip`; `/app/install-luajit.sh` prefers it offline, checks glibc, and ships a 32-bit `libstdc++`.
 - **Automatic launcher recovery**: entrypoint and panel both check the LuaJIT launcher before starting worlds; `moddownload` repairs `steamclient.so`.
-- **Automatic mod hiding**: `internal/service/modhide` applies the hidden fields before every start, preserving comments/CRLF and skipping client-required mods.
+- **Automatic mod hiding + backend switch**: `internal/service/modhide` applies the hidden fields automatically, preserving comments/CRLF and skipping client-required mods. **System Settings → DST Config** has an "Auto-hide mods" switch (`hide_mods`, default on). When enabled, hiding runs before world start, immediately after saving DST/mod settings, and after downloading/updating mods; turning it off stops future auto-hiding but does not revert flags already written.
 - **Sync mod config to all worlds**: the mod page's world selector includes "All worlds (sync changes)"; save, toggle and delete apply to all shards.
 - **Single `/app/data` volume**: `dst_config`, saves, backups, mod cache, credentials, SQLite DB and logs.
 - **Panel features**: world config, mod manager, player lists, backup/restore, logs/console, game update, performance patch (64-bit/amd64).

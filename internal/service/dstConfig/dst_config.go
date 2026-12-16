@@ -9,6 +9,9 @@ type DstConfig struct {
 	Mod_download_path          string `json:"mod_download_path"`
 	Bin                        int    `json:"bin"`
 	Beta                       int    `json:"beta"`
+	// Hide_mods 开启后，面板在启动世界、保存模组配置/更新模组时自动隐藏
+	// 非客户端必需模组的 modinfo.lua（铁律：隐藏不是卸载）。旧配置缺少此项时默认开启。
+	Hide_mods bool `json:"hide_mods"`
 
 	Ugc_directory string `json:"ugc_directory"`
 	// 根目录位置

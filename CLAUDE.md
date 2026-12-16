@@ -9,7 +9,8 @@
    - **禁止**从 `modoverrides.lua` / `modsettings.lua` 删除模组来“隐藏”。
    - `all_clients_require_mod = true` 的模组必须跳过，不能隐藏。
    - 必须覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 和 `mod_download_path` 下的工坊缓存副本。
-   - 必须在每次启动世界前自动执行（`internal/service/modhide`，幂等，保留注释/CRLF），不能只靠一次性手动修改；Steam/面板更新会覆盖 `modinfo.lua`。
+   - 必须自动执行（`internal/service/modhide`，幂等，保留注释/CRLF）：启动世界前、保存模组配置、下载/更新模组后、保存 `dst_config` 时；不能只靠一次性手动修改，Steam/面板更新会覆盖 `modinfo.lua`。
+   - 后台开关 `hide_mods`（`dst_config`，默认 `true`，系统设置页面“自动隐藏模组”）控制；关闭时停止自动应用，但不自动还原已写入字段。
    - 启动后验证：控制台 `KnownModIndex:GetServerModNames()` 为 0 个，同时日志有 `Loading mod:` 且功能函数存在。
 2. **LuaJIT 隐藏/修复铁律**：`DontStarveLuaJit2` 依赖 `force_enable_mod.lua` 转换模组强启；DST 更新后必须重新执行 `install-luajit.sh --repair --hide --selftest --no-set-bin`（或 `Mod/install_linux.sh`），否则启动器/ELF/UGC 副本会被 SteamCMD 覆盖。
 3. **禁止用 `cp -al` 硬链接复制游戏目录做安装器测试**：`install_linux.sh` 会原地改写启动器并嵌入 `mod_root=<game>/mods/...`，硬链接会把测试路径泄漏到真实目录。测试必须用独立副本。
@@ -77,8 +78,10 @@ docker build --network host -t dst-admin-go:local-1.6.4-debian .
 2. `patch.LaunchSettings`（性能补丁环境变量）
 3. `stop` / `stopAll`（停止旧进程）
 4. `ensureLuaJIT`（`luajit.Service.Ensure`，缺失时调用 `install-luajit.sh`）
-5. `applyModHide`（`modhide.Service.Hide`，自动隐藏所有副本）
+5. `applyModHide`（`modhide.Service.Hide`，自动隐藏所有副本；`hide_mods=false` 时跳过）
 6. 启动 `screen` 世界
+
+保存模组配置（`LevelService.UpdateLevels`/`UpdateLevel`）和下载/更新模组（`ModHandler`）之后也会立即调用 `modhide.Service.Hide`。
 
 修改启动流程时不要把 `applyModHide` 移到启动之后，也不要删掉 `StartAll` 中的调用。
 

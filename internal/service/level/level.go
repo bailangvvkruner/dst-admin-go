@@ -8,6 +8,7 @@ import (
 	"dst-admin-go/internal/service/game"
 	"dst-admin-go/internal/service/gameConfig"
 	"dst-admin-go/internal/service/levelConfig"
+	"dst-admin-go/internal/service/modhide"
 	"log"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,7 @@ type LevelService struct {
 	dstConfig        dstConfig.Config
 	resolver         *archive.PathResolver
 	levelConfigUtils *levelConfig.LevelConfigUtils
+	hideMods         *modhide.Service
 }
 
 // NewLevelService 创建关卡服务实例
@@ -31,6 +33,7 @@ func NewLevelService(gameProcess game.Process, dstConfig dstConfig.Config, resol
 		dstConfig:        dstConfig,
 		resolver:         resolver,
 		levelConfigUtils: levelConfigUtils,
+		hideMods:         modhide.NewService(dstConfig),
 	}
 }
 
@@ -182,22 +185,52 @@ func (l *LevelService) GetServerIni(filepath string, isMaster bool) levelConfig.
 	return serverIni
 }
 
+// applyModHide 在保存模组配置后立即应用隐藏规则（不等待下一次启动）。
+// 关闭 hide_mods 开关时 modhide.Service 会直接跳过。
+func (l *LevelService) applyModHide(clusterName string) {
+	if l.hideMods == nil {
+		return
+	}
+	result, err := l.hideMods.Hide(clusterName)
+	if err != nil {
+		log.Printf("保存模组配置后自动隐藏失败: %v", err)
+		return
+	}
+	if result.Disabled {
+		return
+	}
+	if len(result.Hidden) > 0 {
+		log.Printf("保存模组配置后自动隐藏完成: %d 个文件", len(result.Hidden))
+	}
+	if len(result.Errors) > 0 {
+		log.Printf("保存模组配置后自动隐藏部分失败: %v", result.Errors)
+	}
+}
+
 // UpdateLevels 更新多个关卡配置
 func (l *LevelService) UpdateLevels(clusterName string, levels []levelConfig.LevelInfo) error {
 	for i := range levels {
 		config, _ := l.dstConfig.GetDstConfig(clusterName)
 		dstUtils.DedicatedServerModsSetup(config, levels[i].Modoverrides)
-		err := l.UpdateLevel(clusterName, &levels[i])
+		err := l.updateLevel(clusterName, &levels[i])
 		if err != nil {
 			return err
 		}
 	}
-
+	l.applyModHide(clusterName)
 	return nil
 }
 
 // UpdateLevel 更新单个关卡配置
 func (l *LevelService) UpdateLevel(clusterName string, level *levelConfig.LevelInfo) error {
+	if err := l.updateLevel(clusterName, level); err != nil {
+		return err
+	}
+	l.applyModHide(clusterName)
+	return nil
+}
+
+func (l *LevelService) updateLevel(clusterName string, level *levelConfig.LevelInfo) error {
 	levelFolderPath := filepath.Join(l.resolver.ClusterPath(clusterName), level.Uuid)
 	fileUtils.CreateDirIfNotExists(levelFolderPath)
 	l.initLevel(levelFolderPath, level)
@@ -243,6 +276,7 @@ func (l *LevelService) CreateLevel(clusterName string, level *levelConfig.LevelI
 		return err
 	}
 	level.Uuid = uuid
+	l.applyModHide(clusterName)
 	return nil
 }
 

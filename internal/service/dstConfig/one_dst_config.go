@@ -57,7 +57,7 @@ func (o *OneDstConfig) kleiBasePath(config DstConfig) string {
 }
 
 func parseDstConfig(data []string) DstConfig {
-	dstConfig := DstConfig{}
+	dstConfig := DstConfig{Hide_mods: true}
 	for _, value := range data {
 		line := strings.TrimSpace(strings.TrimRight(value, "\r"))
 		if line == "" {
@@ -94,6 +94,13 @@ func parseDstConfig(data []string) DstConfig {
 			dstConfig.Ugc_directory = val
 		case "conf_dir":
 			dstConfig.Conf_dir = val
+		case "hide_mods":
+			switch strings.ToLower(val) {
+			case "1", "true", "yes", "on":
+				dstConfig.Hide_mods = true
+			case "0", "false", "no", "off":
+				dstConfig.Hide_mods = false
+			}
 		}
 	}
 	return dstConfig
@@ -167,6 +174,7 @@ func (o *OneDstConfig) SaveDstConfig(clusterName string, dstConfig DstConfig) er
 		"mod_download_path=" + dstConfig.Mod_download_path,
 		"bin=" + strconv.Itoa(dstConfig.Bin),
 		"beta=" + strconv.Itoa(dstConfig.Beta),
+		"hide_mods=" + strconv.FormatBool(dstConfig.Hide_mods),
 	})
 	return err
 }

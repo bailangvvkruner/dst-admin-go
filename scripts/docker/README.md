@@ -6,7 +6,7 @@
 
 1. **隐藏模组只改 `modinfo.lua` 三个字段**：`client_only_mod = true`、`server_only_mod = false`、`server_filter_tags = {}`；**不要**从 `modoverrides.lua` 删除模组。
 2. **只隐藏 `all_clients_require_mod` 不为 true 的模组**；需要客户端同步的模组必须保持可见。
-3. **每次启动世界前面板会自动重新应用隐藏**（`internal/service/modhide`，覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 与工坊缓存），无需手动 sed/systemd hook。更新模组后直接重启世界即可。
+3. **后台开关与自动应用**：系统设置 → 饥荒配置 → **自动隐藏模组**（`dst_config` 的 `hide_mods`，默认 `true`）。开启时面板在启动世界前、保存模组配置/饥荒配置、下载/更新模组后立即应用隐藏（`internal/service/modhide`，覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 与工坊缓存），无需手动 sed；关闭后停止自动隐藏，已写入字段不会自动还原。
 4. **LuaJIT 更新/修复**：DST 更新会恢复官方 ELF，之后执行：
 
    ```bash

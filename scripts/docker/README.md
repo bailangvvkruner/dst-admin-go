@@ -6,7 +6,7 @@
 
 1. **隐藏模组只改 `modinfo.lua` 三个字段**：`client_only_mod = true`、`server_only_mod = false`、`server_filter_tags = {}`；**不要**从 `modoverrides.lua` 删除模组。
 2. **只隐藏 `all_clients_require_mod` 不为 true 的模组**；需要客户端同步的模组必须保持可见。
-3. **后台开关与自动应用**：系统设置 → 饥荒配置 → **自动隐藏模组**（`dst_config` 的 `hide_mods`，默认 `true`）。开启时面板在启动世界前、保存模组配置/饥荒配置、下载/更新模组后立即应用隐藏（`internal/service/modhide`，覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 与工坊缓存），无需手动 sed；关闭后停止自动隐藏，已写入字段不会自动还原。
+3. **模组隐藏三选一（模组页右上角）**：`hide_mods` 支持 `hide`（隐藏：强制隐藏全部模组，含 `all_clients_require_mod=true`，慎用）、`off`（不隐藏：恢复模组可见字段）、`auto`（自动检测，默认/推荐：跳过 `all_clients_require_mod=true`）。面板在切换模式、保存模组配置/饥荒配置、启动世界前、下载/更新模组后立即按当前模式执行（`internal/service/modhide`，覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 与工坊缓存），无需手动 sed；不会从 `modoverrides.lua` 删除模组。
 4. **LuaJIT 更新/修复**：DST 更新会恢复官方 ELF，之后执行：
 
    ```bash
@@ -141,7 +141,7 @@ docker exec dst-admin-go bash /app/install-luajit.sh --repair --hide --selftest 
 | 面板显示旧前端 | 重建镜像并重新创建容器；仅 `docker cp dist` 不会在下次 `compose up` 保留 |
 | `GLIBCXX_3.4.31 not found` | 启动了泄露测试路径的旧启动器；执行 `docker exec dst-admin-go bash /app/install-luajit.sh --repair --hide --selftest --no-set-bin` |
 | 启动器又变成官方 ELF | SteamCMD 更新覆盖；重新执行 `--repair` |
-| 地面清理Pro/LuaJIT 出现在服务器列表 | 确认用面板启动（自动隐藏），查看日志 `已自动隐藏模组: ...`；必要时重启世界触发 |
+| 地面清理Pro/LuaJIT 出现在服务器列表 | 确认模组页“模组隐藏”为“自动检测”或“隐藏”，查看日志 `已自动隐藏模组: ...`；仍出现时重启世界触发 |
 | 容器重建后配置丢失 | 确认 `/data/dst/data:/app/data` 已挂载；不要只写容器内 `/app/dst_config` |
 
 ## 相关链接

@@ -34,21 +34,23 @@
 
 ## 本面板的自动化实现（修好后的用法）
 
-面板已把上述铁律固化到后端 `internal/service/modhide`，并在系统设置提供开关：
+面板已把上述铁律固化到后端 `internal/service/modhide`，并在**模组页右上角**提供三选一模式开关：
 
-- **后台开关**：`dst_config` 的 `hide_mods`（默认 `true`，旧配置缺少此项时自动视为开启），前端路径：**系统设置 → 饥荒配置 → 自动隐藏模组（纯净无 Mod 服务器）**；API 字段 `hide_mods`。
-  - 开启：启动世界前、保存饥荒配置、保存模组配置（`PUT /api/cluster/level`）、下载/更新/手动添加模组后都会立即应用隐藏。
-  - 关闭：停止后续自动应用；已经写入 `modinfo.lua` 的隐藏字段不会自动还原（重新开启后立即再次隐藏）。
+- **设置位置与 API**：模组页 →「模组隐藏」分段选择（`hide_mods` 字段，`GET/POST /api/dst/config`）；同步写入 `dst_config`。旧配置缺少此项或为布尔 `true` 时默认 `auto`（自动检测），旧布尔 `false` 视为 `off`（不隐藏）。
+  - `hide`（**隐藏**）：强制隐藏所有 `modinfo.lua`，包括 `all_clients_require_mod = true` 的模组。可能让客户端缺少必需模组，除非明确不需要客户端同步，否则不推荐；UI 与文档均会提示风险。
+  - `off`（**不隐藏**）：把现有 `modinfo.lua` 的隐藏字段恢复为可见（`client_only_mod = false`、`server_only_mod = false`、`server_filter_tags = {}`），让模组正常出现在服务器列表；不会删除 `modoverrides.lua` 条目。
+  - `auto`（**自动检测**，推荐/默认）：只隐藏客户端不需要的模组，遇到 `all_clients_require_mod = true` 自动跳过，严格遵守上面的铁律。
+  - 切换模式后保存 `dst_config` 会立即按新模式扫描并执行（隐藏/取消隐藏），无需重启世界。
 
 - **触发时机**：
   - `LinuxProcess.Start()` 与 `StartAll()`：在 `repair.Ensure()`、`ensureLuaJIT()` 之后、真正启动 `screen` 之前；
   - 面板保存模组配置（`LevelService.UpdateLevels` / `UpdateLevel`）之后立即执行，不需要重启世界；
   - 面板下载/更新/添加模组（`ModHandler.GetModInfo` / `UpdateMod` / `UpdateAllModInfos` / `AddModInfoFile`）之后立即执行；
-  - 保存 `dst_config` 且 `hide_mods=true` 时立即执行（关闭开关则跳过）。
+  - 保存 `dst_config`（包括在模组页切换“模组隐藏”三选一模式）后立即按当前模式执行（`auto`/`hide` 隐藏，`off` 恢复可见）。
 - **扫描范围**：本地 `mods/`、当前集群所有分片的 `ugc_mods/`、`mod_download_path` 下的工坊缓存；路径去重、幂等写入。
-- **跳过规则**：`all_clients_require_mod = true` 的模组自动跳过并记录日志，不破坏需要客户端同步的模组。
+- **跳过规则**：`auto`（自动检测）模式下 `all_clients_require_mod = true` 的模组自动跳过并记录日志，不破坏需要客户端同步的模组；`hide`（强制隐藏）模式会连它们一起隐藏，请确认不需要客户端同步；`off`（不隐藏）模式则恢复可见。
 - **保留原格式**：只替换有效的赋值行，保留注释、行尾与 CRLF；缺失字段按 `all_clients_require_mod` / `api_version` / `dst_compatible` 后插入。
-- **无需手动操作**：启动世界、页面保存模组设置/更新模组时自动隐藏；无需再执行 `sed`、也无需依赖 `/root/dsluajit-oneclick.sh`。关闭开关后若需恢复原字段只能由模组更新覆盖或手动修改。
+- **无需手动操作**：启动世界、页面保存模组设置/更新模组时自动按当前模式执行；无需再执行 `sed`、也无需依赖 `/root/dsluajit-oneclick.sh`。需要临时显示模组时在模组页选择“不隐藏”，面板会恢复可见字段；选择“自动检测”或“隐藏”后立即重新隐藏。
 
 > 如果手动安装或换用其它启动方式（不经过本面板），仍需在启动前对上述所有 `modinfo.lua` 副本应用同一组字段。
 
@@ -85,9 +87,9 @@ MODTEST mods=0 list= gc=function
 
 | 现象 | 原因与处理 |
 |---|---|
-| 更新/重设模组后又出现在服务器模组列表 | `modinfo.lua` 被覆盖；重启一次世界让面板自动隐藏，或确认自动隐藏日志 `已自动隐藏模组: ...` |
+| 更新/重设模组后又出现在服务器模组列表 | `modinfo.lua` 被覆盖，或模式被设为“不隐藏”；在模组页选择“自动检测”/“隐藏”即可立即恢复隐藏，或重启世界触发；确认日志 `已自动隐藏模组: ...` |
 | 隐藏后模组功能失效 | 检查是否误删了 `modoverrides.lua` 条目；隐藏只需要改 `modinfo.lua`，不要改启用状态 |
-| 联机时客户端报缺少模组 | 该模组设置了 `all_clients_require_mod = true`；它不应被隐藏，面板会自动跳过 |
+| 联机时客户端报缺少模组 | 该模组设置了 `all_clients_require_mod = true`；自动检测模式会跳过它。若手动用了“隐藏”强制模式，请切回“自动检测”或“不隐藏” |
 | LuaJIT 启动器/注入失效 | 游戏更新覆盖了 ELF/启动器或 UGC 副本；执行 `bash /app/install-luajit.sh --repair --hide --selftest --no-set-bin` 后重启世界 |
 | 控制台 `jit` 为 nil | LuaJIT 的 `luajit_surface.lua` 会有意隐藏 `jit`/`ffi`，以启动日志 `current vm type: jit` 为准 |
 
@@ -95,6 +97,6 @@ MODTEST mods=0 list= gc=function
 
 - [ ] 确认 `all_clients_require_mod` 不为 `true`
 - [ ] 在面板正常启用/配置该模组（保留 `modoverrides.lua` 条目）
-- [ ] 重新启动世界（自动隐藏会在启动前执行）
+- [ ] 确认模组页右上角“模组隐藏”为“自动检测”（或按需选择“隐藏”/“不隐藏”）并重新启动世界
 - [ ] 确认日志仍有 `Loading mod: ...`
 - [ ] 控制台确认 `KnownModIndex:GetServerModNames()` 不含该模组，且模组功能正常

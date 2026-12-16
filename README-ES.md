@@ -32,7 +32,7 @@ Documentación completa: [docs/mod-hiding.md](docs/mod-hiding.md) (en chino).
 - Gestión de LuaJIT de 32 bits (`bin=132`, `bin=32`), estado, instalación/reparación, autodiagnóstico y ocultación.
 - Paquete de 32 bits incluido en la imagen: `/app/packages/linux_x86_Mod.zip`; `/app/install-luajit.sh` lo usa sin conexión y comprueba glibc.
 - Reparación automática del lanzador en el entrypoint y antes de iniciar mundos.
-- Ocultación automática de mods (`internal/service/modhide`), conservando comentarios/CRLF y omitiendo mods requeridos por clientes. En **Configuración del sistema → Configuración DST** hay un interruptor "Ocultar mods automáticamente" (`hide_mods`, activado por defecto): aplica al iniciar el mundo, al guardar configuración de DST/mods y al descargar/actualizar mods; al desactivarlo deja de aplicarse pero no revierte campos ya escritos.
+- Ocultación de mods con tres modos (esquina superior derecha de la página de Mods): `internal/service/modhide` ofrece el ajuste `hide_mods`: **Ocultar** (oculta todos los mods, incluidos `all_clients_require_mod=true`; usar con cuidado), **No ocultar** (restaura los campos visibles para que los mods aparezcan normalmente en la lista del servidor) y **Detección automática** (por defecto/recomendado, omite `all_clients_require_mod=true`). Conserva comentarios/CRLF y es idempotente; se aplica al cambiar de modo, guardar configuración DST/mods, descargar/actualizar mods y antes de iniciar el mundo, sin eliminar mods de `modoverrides.lua`.
 - Selector de mundo con “Todos los mundos (sincronizar)” para guardar/activar/eliminar en todos los shards.
 - Directorio único `/app/data` para configuración, partidas, copias, caché de mods, base SQLite y logs.
 

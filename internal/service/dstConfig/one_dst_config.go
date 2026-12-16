@@ -57,7 +57,7 @@ func (o *OneDstConfig) kleiBasePath(config DstConfig) string {
 }
 
 func parseDstConfig(data []string) DstConfig {
-	dstConfig := DstConfig{Hide_mods: true}
+	dstConfig := DstConfig{Hide_mods: HideModsAuto}
 	for _, value := range data {
 		line := strings.TrimSpace(strings.TrimRight(value, "\r"))
 		if line == "" {
@@ -95,11 +95,8 @@ func parseDstConfig(data []string) DstConfig {
 		case "conf_dir":
 			dstConfig.Conf_dir = val
 		case "hide_mods":
-			switch strings.ToLower(val) {
-			case "1", "true", "yes", "on":
-				dstConfig.Hide_mods = true
-			case "0", "false", "no", "off":
-				dstConfig.Hide_mods = false
+			if mode, ok := NormalizeHideModsMode(val); ok {
+				dstConfig.Hide_mods = mode
 			}
 		}
 	}
@@ -161,6 +158,10 @@ func (o *OneDstConfig) SaveDstConfig(clusterName string, dstConfig DstConfig) er
 	if dstConfig.Mod_download_path == "" {
 		dstConfig.Mod_download_path = oldDstConfig.Mod_download_path
 	}
+	if dstConfig.Hide_mods == "" {
+		dstConfig.Hide_mods = oldDstConfig.Hide_mods
+	}
+	dstConfig.Hide_mods = HideModsModeOrDefault(dstConfig.Hide_mods)
 
 	err = fileUtils.WriterLnFile(o.dstConfigPath, []string{
 		"steamcmd=" + dstConfig.Steamcmd,
@@ -174,7 +175,7 @@ func (o *OneDstConfig) SaveDstConfig(clusterName string, dstConfig DstConfig) er
 		"mod_download_path=" + dstConfig.Mod_download_path,
 		"bin=" + strconv.Itoa(dstConfig.Bin),
 		"beta=" + strconv.Itoa(dstConfig.Beta),
-		"hide_mods=" + strconv.FormatBool(dstConfig.Hide_mods),
+		"hide_mods=" + dstConfig.Hide_mods,
 	})
 	return err
 }

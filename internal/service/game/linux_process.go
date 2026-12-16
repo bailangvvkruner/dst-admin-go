@@ -73,11 +73,14 @@ func (p *LinuxProcess) applyModHide(clusterName string) {
 		log.Printf("自动隐藏模组失败: %v", err)
 		return
 	}
-	if len(result.Hidden) > 0 {
+	switch {
+	case result.Mode == dstConfig.HideModsOff && len(result.Shown) > 0:
+		log.Printf("启动前取消隐藏模组完成: %d 个文件", len(result.Shown))
+	case result.Mode != dstConfig.HideModsOff && len(result.Hidden) > 0:
 		log.Printf("启动前自动隐藏模组完成: %d 个文件", len(result.Hidden))
 	}
 	if len(result.Errors) > 0 {
-		log.Printf("自动隐藏模组部分失败: %v", result.Errors)
+		log.Printf("应用模组隐藏模式部分失败: %v", result.Errors)
 	}
 }
 

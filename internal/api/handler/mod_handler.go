@@ -35,17 +35,17 @@ func (h *ModHandler) applyModHide(clusterName string) {
 	}
 	result, err := h.hideMods.Hide(clusterName)
 	if err != nil {
-		log.Printf("模组操作后自动隐藏失败: %v", err)
+		log.Printf("模组操作后应用隐藏模式失败: %v", err)
 		return
 	}
-	if result.Disabled {
-		return
-	}
-	if len(result.Hidden) > 0 {
+	switch {
+	case result.Mode == dstConfig.HideModsOff && len(result.Shown) > 0:
+		log.Printf("模组操作后取消隐藏完成: %d 个文件", len(result.Shown))
+	case result.Mode != dstConfig.HideModsOff && len(result.Hidden) > 0:
 		log.Printf("模组操作后自动隐藏完成: %d 个文件", len(result.Hidden))
 	}
 	if len(result.Errors) > 0 {
-		log.Printf("模组操作后自动隐藏部分失败: %v", result.Errors)
+		log.Printf("模组操作后应用隐藏模式部分失败: %v", result.Errors)
 	}
 }
 

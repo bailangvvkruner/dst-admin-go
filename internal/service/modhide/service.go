@@ -8,8 +8,8 @@
 //
 // 铁律:
 //  1. 隐藏 != 卸载，不能从 modoverrides.lua 中删除模组；
-//  2. 只隐藏客户端不需要下载的模组（all_clients_require_mod 不为 true）；
-//  3. Steam/面板更新可能覆盖 modinfo.lua，所以每次启动世界前必须重新应用；
+//  2. 自动检测模式只隐藏客户端不需要下载的模组（all_clients_require_mod 不为 true）；
+//  3. Steam/面板更新可能覆盖 modinfo.lua，所以每次启动世界/保存配置/更新模组后必须重新应用；
 //  4. 不能只改本地 mods，还要覆盖 ugc_mods 与 workshop 缓存副本；
 //  5. 启动后用 KnownModIndex:GetServerModNames() 验证列表为空，并确认
 //     modmain 日志/功能仍然加载。
@@ -49,11 +49,12 @@ type Service struct {
 }
 
 type Result struct {
-	GameDir  string   `json:"game_dir"`
-	Disabled bool     `json:"disabled,omitempty"`
-	Hidden   []string `json:"hidden"`
-	Skipped  []string `json:"skipped"`
-	Errors   []string `json:"errors,omitempty"`
+	GameDir string   `json:"game_dir"`
+	Mode    string   `json:"mode"`
+	Hidden  []string `json:"hidden"`
+	Shown   []string `json:"shown,omitempty"`
+	Skipped []string `json:"skipped"`
+	Errors  []string `json:"errors,omitempty"`
 }
 
 func NewService(config dstConfig.Config) *Service {
@@ -71,10 +72,13 @@ func gameDir(c dstConfig.DstConfig) string {
 	return filepath.Clean(dir)
 }
 
-// Hide applies the hidden-mod flags to every modinfo.lua for the cluster:
-// local mods, per-shard UGC copies, and the workshop download cache.
-// Mods with all_clients_require_mod = true are left untouched because hiding
-// them would stop clients from syncing required mods.
+// Hide applies the configured mod hiding mode for the cluster:
+//   - auto: hide every modinfo.lua except all_clients_require_mod = true;
+//   - hide: force-hide every modinfo.lua, including client-required mods;
+//   - off:  restore mods to visible (client_only_mod=false, server_only_mod=false).
+//
+// It scans local mods, per-shard UGC copies, and the workshop download cache.
+// The method name is kept for existing callers; it always applies the current mode.
 func (s *Service) Hide(clusterName string) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,17 +88,31 @@ func (s *Service) Hide(clusterName string) (Result, error) {
 		return Result{}, err
 	}
 	game := gameDir(cfg)
-	result := Result{GameDir: game}
+	mode := dstConfig.HideModsModeOrDefault(cfg.Hide_mods)
+	result := Result{GameDir: game, Mode: mode}
 	if game == "" {
 		return result, fmt.Errorf("未配置游戏安装目录 force_install_dir")
 	}
-	if !cfg.Hide_mods {
-		result.Disabled = true
+	files := collectModInfoFiles(cfg, game, clusterName)
+	if mode == dstConfig.HideModsOff {
+		for _, path := range files {
+			action, err := showModInfoFile(path)
+			if err != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, err))
+				log.Printf("取消隐藏模组失败: %s: %v", path, err)
+				continue
+			}
+			if action == "changed" {
+				result.Shown = append(result.Shown, path)
+				log.Printf("已取消隐藏模组: %s", path)
+			}
+		}
 		return result, nil
 	}
-	files := collectModInfoFiles(cfg, game, clusterName)
+
+	force := mode == dstConfig.HideModsHide
 	for _, path := range files {
-		action, err := hideModInfoFile(path)
+		action, err := hideModInfoFile(path, force)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, err))
 			log.Printf("隐藏模组失败: %s: %v", path, err)
@@ -173,27 +191,51 @@ func isCommentLine(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), "--")
 }
 
-// hideModInfoFile returns one of "changed", "unchanged" or "skipped".
-func hideModInfoFile(path string) (string, error) {
-	info, err := os.Stat(path)
+func readModInfoLines(path string) (info os.FileInfo, original string, lines []string, crlf bool, err error) {
+	info, err = os.Stat(path)
 	if err != nil {
-		return "", err
+		return nil, "", nil, false, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		return nil, "", nil, false, err
+	}
+	original = string(raw)
+	crlf = strings.Contains(original, "\r\n")
+	content := strings.ReplaceAll(original, "\r\n", "\n")
+	return info, original, strings.Split(content, "\n"), crlf, nil
+}
+
+func writeModInfoLines(path string, info os.FileInfo, original string, lines []string, crlf bool) (string, error) {
+	updated := strings.Join(lines, "\n")
+	if crlf {
+		updated = strings.ReplaceAll(updated, "\n", "\r\n")
+	}
+	if updated == original {
+		return "unchanged", nil
+	}
+	if err := writeFileAtomic(path, []byte(updated), info.Mode().Perm()); err != nil {
 		return "", err
 	}
-	original := string(raw)
-	crlf := strings.Contains(original, "\r\n")
-	content := strings.ReplaceAll(original, "\r\n", "\n")
-	lines := strings.Split(content, "\n")
+	return "changed", nil
+}
 
-	for _, line := range lines {
-		if isCommentLine(line) {
-			continue
-		}
-		if allClientsRequireTrueRe.MatchString(line) {
-			return "skipped", nil
+// hideModInfoFile returns one of "changed", "unchanged" or "skipped".
+// When force is true, mods with all_clients_require_mod = true are hidden too.
+func hideModInfoFile(path string, force bool) (string, error) {
+	info, original, lines, crlf, err := readModInfoLines(path)
+	if err != nil {
+		return "", err
+	}
+
+	if !force {
+		for _, line := range lines {
+			if isCommentLine(line) {
+				continue
+			}
+			if allClientsRequireTrueRe.MatchString(line) {
+				return "skipped", nil
+			}
 		}
 	}
 
@@ -259,17 +301,33 @@ func hideModInfoFile(path string) (string, error) {
 		lines = newLines
 	}
 
-	updated := strings.Join(lines, "\n")
-	if crlf {
-		updated = strings.ReplaceAll(updated, "\n", "\r\n")
-	}
-	if updated == original {
-		return "unchanged", nil
-	}
-	if err := writeFileAtomic(path, []byte(updated), info.Mode().Perm()); err != nil {
+	return writeModInfoLines(path, info, original, lines, crlf)
+}
+
+// showModInfoFile restores visible flags without inventing missing fields:
+// missing client_only_mod/server_only_mod already mean visible in DST.
+func showModInfoFile(path string) (string, error) {
+	info, original, lines, crlf, err := readModInfoLines(path)
+	if err != nil {
 		return "", err
 	}
-	return "changed", nil
+	for i, line := range lines {
+		if isCommentLine(line) {
+			continue
+		}
+		if m := clientOnlyLineRe.FindStringSubmatch(line); m != nil {
+			lines[i] = m[1] + "false" + m[3]
+			continue
+		}
+		if m := serverOnlyLineRe.FindStringSubmatch(line); m != nil {
+			lines[i] = m[1] + "false" + m[3]
+			continue
+		}
+		if m := serverFilterTagsLineRe.FindStringSubmatch(line); m != nil {
+			lines[i] = m[1] + "{}" + m[2]
+		}
+	}
+	return writeModInfoLines(path, info, original, lines, crlf)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -303,11 +361,11 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 // HideAll is used by tests and callers that only care about the aggregate
-// result without distinguishing configuration errors.
+// result without distinguishing configuration errors. It applies auto mode.
 func HideAll(files []string) (Result, error) {
-	result := Result{}
+	result := Result{Mode: dstConfig.HideModsAuto}
 	for _, path := range files {
-		action, err := hideModInfoFile(path)
+		action, err := hideModInfoFile(path, false)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, err))
 			continue

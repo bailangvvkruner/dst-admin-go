@@ -58,7 +58,7 @@ func TestHideAppliesIronRuleToLocalUgcAndCache(t *testing.T) {
 	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
 		Force_install_dir: game,
 		Mod_download_path: cache,
-		Hide_mods:         true,
+		Hide_mods:         dstConfig.HideModsAuto,
 	}})
 	result, err := svc.Hide("MyDediServer")
 	if err != nil {
@@ -123,29 +123,78 @@ func TestHideAppliesIronRuleToLocalUgcAndCache(t *testing.T) {
 	}
 }
 
-func TestHideCanBeDisabledByConfig(t *testing.T) {
+func TestOffModeRestoresVisibleFlags(t *testing.T) {
 	root := t.TempDir()
 	game := filepath.Join(root, "dst")
 	path := filepath.Join(game, "mods", "Demo", "modinfo.lua")
-	original := "name = \"Demo\"\nall_clients_require_mod = false\n"
-	writeModInfo(t, path, original)
+	writeModInfo(t, path, strings.Join([]string{
+		"-- client_only_mod = true comment",
+		"client_only_mod = true",
+		"server_only_mod = true",
+		"server_filter_tags = {\"Demo\"} -- keep comment",
+		"",
+	}, "\n"))
 
 	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
 		Force_install_dir: game,
-		Hide_mods:         false,
+		Hide_mods:         dstConfig.HideModsOff,
 	}})
 	result, err := svc.Hide("MyDediServer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Disabled {
-		t.Fatalf("expected result to be marked disabled")
+	if result.Mode != dstConfig.HideModsOff {
+		t.Fatalf("mode = %q", result.Mode)
 	}
-	if len(result.Hidden) != 0 {
-		t.Fatalf("disabled hide must not change files, got %v", result.Hidden)
+	if len(result.Shown) != 1 || result.Shown[0] != path {
+		t.Fatalf("expected file shown, got %v", result.Shown)
 	}
 	data, _ := os.ReadFile(path)
-	if string(data) != original {
-		t.Fatalf("disabled hide modified file:\n%s", string(data))
+	text := string(data)
+	for _, want := range []string{
+		"-- client_only_mod = true comment",
+		"client_only_mod = false",
+		"server_only_mod = false",
+		"server_filter_tags = {} -- keep comment",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("shown modinfo missing %q:\n%s", want, text)
+		}
+	}
+	second, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Shown) != 0 {
+		t.Fatalf("second show should be idempotent, changed: %v", second.Shown)
+	}
+}
+
+func TestForceHideIncludesClientRequiredMods(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "dst")
+	path := filepath.Join(game, "mods", "Required", "modinfo.lua")
+	writeModInfo(t, path, "name = \"Required\"\napi_version = 10\nall_clients_require_mod = true\n")
+
+	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Hide_mods:         dstConfig.HideModsHide,
+	}})
+	result, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Mode != dstConfig.HideModsHide {
+		t.Fatalf("mode = %q", result.Mode)
+	}
+	if len(result.Hidden) != 1 || result.Hidden[0] != path {
+		t.Fatalf("expected client-required mod to be force hidden, got %v", result.Hidden)
+	}
+	if len(result.Skipped) != 0 {
+		t.Fatalf("force hide should not skip mods, got %v", result.Skipped)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "client_only_mod = true") {
+		t.Fatalf("force-hidden modinfo missing flags:\n%s", string(data))
 	}
 }

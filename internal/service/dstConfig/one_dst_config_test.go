@@ -31,17 +31,22 @@ func TestParseDstConfigHandlesEqualsAndExactKeys(t *testing.T) {
 }
 
 func TestParseDstConfigHideModsDefaultsAndParses(t *testing.T) {
-	if got := parseDstConfig([]string{"bin=132"}); !got.Hide_mods {
-		t.Fatalf("missing hide_mods should default to true")
+	if got := parseDstConfig([]string{"bin=132"}); got.Hide_mods != HideModsAuto {
+		t.Fatalf("missing hide_mods should default to auto, got %q", got.Hide_mods)
 	}
-	for _, raw := range []string{"1", "true", "TRUE", "yes", "on"} {
-		if got := parseDstConfig([]string{"hide_mods=" + raw}); !got.Hide_mods {
-			t.Errorf("hide_mods=%s should be true", raw)
+	for _, raw := range []string{"1", "true", "TRUE", "yes", "on", "auto", "detect", "自动检测"} {
+		if got := parseDstConfig([]string{"hide_mods=" + raw}); got.Hide_mods != HideModsAuto {
+			t.Errorf("hide_mods=%s should be auto, got %q", raw, got.Hide_mods)
 		}
 	}
-	for _, raw := range []string{"0", "false", "FALSE", "no", "off"} {
-		if got := parseDstConfig([]string{"hide_mods=" + raw}); got.Hide_mods {
-			t.Errorf("hide_mods=%s should be false", raw)
+	for _, raw := range []string{"hide", "hidden", "force", "隐藏"} {
+		if got := parseDstConfig([]string{"hide_mods=" + raw}); got.Hide_mods != HideModsHide {
+			t.Errorf("hide_mods=%s should be hide, got %q", raw, got.Hide_mods)
+		}
+	}
+	for _, raw := range []string{"0", "false", "no", "off", "none", "不隐藏"} {
+		if got := parseDstConfig([]string{"hide_mods=" + raw}); got.Hide_mods != HideModsOff {
+			t.Errorf("hide_mods=%s should be off, got %q", raw, got.Hide_mods)
 		}
 	}
 }

@@ -78,19 +78,55 @@ func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
 		ctx.JSON(400, gin.H{"error": "Invalid request body"})
 		return
 	}
-	config := dstConfig.DstConfig{}
-	if err := json.Unmarshal(rawBody, &config); err != nil {
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &rawFields); err != nil {
 		ctx.JSON(400, gin.H{"error": "Invalid request body"})
 		return
 	}
-	// 旧前端可能不发送 hide_mods；未提供时保留原值，避免意外关闭自动隐藏。
-	var rawFields map[string]json.RawMessage
-	if json.Unmarshal(rawBody, &rawFields) == nil {
-		if _, ok := rawFields["hide_mods"]; !ok {
-			if oldConfig, err := h.dstConfig.GetDstConfig(context.GetClusterName(ctx)); err == nil {
-				config.Hide_mods = oldConfig.Hide_mods
+	mode := ""
+	if raw, ok := rawFields["hide_mods"]; ok {
+		var modeStr string
+		if err := json.Unmarshal(raw, &modeStr); err == nil {
+			normalized, valid := dstConfig.NormalizeHideModsMode(modeStr)
+			if !valid {
+				ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "不支持的隐藏模组模式"})
+				return
+			}
+			mode = normalized
+		} else {
+			var legacyBool bool
+			if err := json.Unmarshal(raw, &legacyBool); err != nil {
+				ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "不支持的隐藏模组模式"})
+				return
+			}
+			// 兼容旧版布尔字段：true=旧的自动检测行为，false=不隐藏。
+			if legacyBool {
+				mode = dstConfig.HideModsAuto
+			} else {
+				mode = dstConfig.HideModsOff
 			}
 		}
+		delete(rawFields, "hide_mods")
+	}
+	config := dstConfig.DstConfig{}
+	rest, err := json.Marshal(rawFields)
+	if err != nil {
+		ctx.JSON(400, gin.H{"error": "Invalid request body"})
+		return
+	}
+	if err := json.Unmarshal(rest, &config); err != nil {
+		ctx.JSON(400, gin.H{"error": "Invalid request body"})
+		return
+	}
+	if mode == "" {
+		// 旧前端/脚本可能不发送 hide_mods；未提供时保留原模式，避免意外改变隐藏行为。
+		if oldConfig, oldErr := h.dstConfig.GetDstConfig(context.GetClusterName(ctx)); oldErr == nil {
+			config.Hide_mods = oldConfig.Hide_mods
+		} else {
+			config.Hide_mods = dstConfig.HideModsAuto
+		}
+	} else {
+		config.Hide_mods = mode
 	}
 	if !dstConfig.IsSupportedBin(config.Bin) {
 		ctx.JSON(http.StatusBadRequest, response.Response{Code: 400, Msg: "不支持的 bin 启动模式"})
@@ -115,11 +151,19 @@ func (h *DstConfigHandler) SaveDstConfig(ctx *gin.Context) {
 	}
 	clusterPath := h.archive.ClusterPath(config.Cluster)
 	collect.Collector.ReCollect(clusterPath, config.Cluster)
-	if config.Hide_mods && h.hideMods != nil {
+	if h.hideMods != nil {
 		if result, hideErr := h.hideMods.Hide(context.GetClusterName(ctx)); hideErr != nil {
-			log.Printf("保存设置后自动隐藏模组失败: %v", hideErr)
-		} else if len(result.Hidden) > 0 {
-			log.Printf("保存设置后自动隐藏模组完成: %d 个文件", len(result.Hidden))
+			log.Printf("保存设置后应用模组隐藏模式失败: %v", hideErr)
+		} else {
+			switch {
+			case result.Mode == dstConfig.HideModsOff && len(result.Shown) > 0:
+				log.Printf("保存设置后取消隐藏模组完成: %d 个文件", len(result.Shown))
+			case result.Mode != dstConfig.HideModsOff && len(result.Hidden) > 0:
+				log.Printf("保存设置后自动隐藏模组完成: %d 个文件", len(result.Hidden))
+			}
+			if len(result.Errors) > 0 {
+				log.Printf("保存设置后应用模组隐藏模式部分失败: %v", result.Errors)
+			}
 		}
 	}
 	ctx.JSON(http.StatusOK, response.Response{

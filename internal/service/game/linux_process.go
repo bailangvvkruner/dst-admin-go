@@ -7,6 +7,7 @@ import (
 	"dst-admin-go/internal/service/levelConfig"
 	"dst-admin-go/internal/service/luajit"
 	"dst-admin-go/internal/service/moddownload"
+	"dst-admin-go/internal/service/modhide"
 	"errors"
 	"fmt"
 	"log"
@@ -24,15 +25,17 @@ type LinuxProcess struct {
 	patch            *flpatch.Service
 	repair           *moddownload.Service
 	luaJIT           *luajit.Service
+	hideMods         *modhide.Service
 }
 
-func NewLinuxProcess(dstConfig dstConfig.Config, levelConfigUtils *levelConfig.LevelConfigUtils, patch *flpatch.Service, repair *moddownload.Service, luaJIT *luajit.Service) *LinuxProcess {
+func NewLinuxProcess(dstConfig dstConfig.Config, levelConfigUtils *levelConfig.LevelConfigUtils, patch *flpatch.Service, repair *moddownload.Service, luaJIT *luajit.Service, hideMods *modhide.Service) *LinuxProcess {
 	return &LinuxProcess{
 		dstConfig:        dstConfig,
 		levelConfigUtils: levelConfigUtils,
 		patch:            patch,
 		repair:           repair,
 		luaJIT:           luaJIT,
+		hideMods:         hideMods,
 	}
 }
 
@@ -57,7 +60,25 @@ func (p *LinuxProcess) Start(clusterName, levelName string) error {
 	if err := p.ensureLuaJIT(clusterName); err != nil {
 		return err
 	}
+	p.applyModHide(clusterName)
 	return p.launchLevel(clusterName, levelName)
+}
+
+func (p *LinuxProcess) applyModHide(clusterName string) {
+	if p.hideMods == nil {
+		return
+	}
+	result, err := p.hideMods.Hide(clusterName)
+	if err != nil {
+		log.Printf("自动隐藏模组失败: %v", err)
+		return
+	}
+	if len(result.Hidden) > 0 {
+		log.Printf("启动前自动隐藏模组完成: %d 个文件", len(result.Hidden))
+	}
+	if len(result.Errors) > 0 {
+		log.Printf("自动隐藏模组部分失败: %v", result.Errors)
+	}
 }
 
 func (p *LinuxProcess) ensureLuaJIT(clusterName string) error {
@@ -204,6 +225,7 @@ func (p *LinuxProcess) StartAll(clusterName string) error {
 	if err := p.ensureLuaJIT(clusterName); err != nil {
 		return err
 	}
+	p.applyModHide(clusterName)
 	config, err := p.levelConfigUtils.GetLevelConfig(clusterName)
 	if err != nil {
 		return err

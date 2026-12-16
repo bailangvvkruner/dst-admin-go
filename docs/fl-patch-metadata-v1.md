@@ -1,5 +1,9 @@
 # FL 补丁配置元数据 v1
 
+> **适用分支说明**：本分支的 32 位 Linux 镜像默认 `bin=132`（32 位 LuaJIT x86），性能补丁仅支持 Linux x86-64 与 `bin=164`/`bin=200` 模式。
+>
+> **模组隐藏铁律**：使用功能模组时服务器列表必须保持“纯净无 mod”：只改 `modinfo.lua` 的 `client_only_mod = true`、`server_only_mod = false`、`server_filter_tags = {}`，**不要**从 `modoverrides.lua` 删除模组，必须覆盖所有副本并在每次启动前重新应用；面板 `internal/service/modhide` 已自动完成，并跳过 `all_clients_require_mod = true` 的模组。启动后确认 `KnownModIndex:GetServerModNames()` 为空且日志仍有 `Loading mod:`。完整规则见 [mod-hiding.md](mod-hiding.md)。
+
 面向其他补丁作者的可下载完整说明与嵌入示例位于配套前端 `public/misc/performance-patch-format-v1.md`，页面提供“性能补丁约定格式下载”。其中明确固定文件名、单一补丁槽位、版本节、元数据节和加载环境约定。
 
 面板与 `D:/Dev/Lua-Server` 约定：从补丁 `.so` 的只读 ELF 节 `.fl_patch_metadata` 读取 UTF-8 JSON，不执行补丁代码。节可以包含一个末尾 NUL，最大 1 MiB。

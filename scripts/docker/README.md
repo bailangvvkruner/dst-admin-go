@@ -1,301 +1,152 @@
-# Docker 部署脚本
+# Docker 部署（32 位 Linux LuaJIT 分支）
 
-用于构建 DST Admin Go 的标准 Docker 镜像（Linux x86_64 架构）。
+本目录是 `dst-admin-go` 的 Debian 12（bookworm-slim）镜像构建与运行文档。镜像内置 32 位 LuaJIT x86 安装包，默认 `bin=132`，启动世界前自动隐藏模组。
 
-## 目录内容
+## 铁律（先看）
 
-- `Dockerfile` - Docker 镜像构建文件（基于 Debian bookworm-slim）
-- `docker-entrypoint.sh` - 容器启动入口脚本
-- `docker_build.sh` - 构建并推送镜像到 Docker Hub 的自动化脚本（手动发布）
-- `docker_dst_config` - Docker 环境默认配置文件
+1. **隐藏模组只改 `modinfo.lua` 三个字段**：`client_only_mod = true`、`server_only_mod = false`、`server_filter_tags = {}`；**不要**从 `modoverrides.lua` 删除模组。
+2. **只隐藏 `all_clients_require_mod` 不为 true 的模组**；需要客户端同步的模组必须保持可见。
+3. **每次启动世界前面板会自动重新应用隐藏**（`internal/service/modhide`，覆盖本地 `mods/`、`ugc_mods/<cluster>/<shard>/content/322330/*` 与工坊缓存），无需手动 sed/systemd hook。更新模组后直接重启世界即可。
+4. **LuaJIT 更新/修复**：DST 更新会恢复官方 ELF，之后执行：
 
-## 自动化发布（GHCR）
+   ```bash
+   docker exec dst-admin-go bash /app/install-luajit.sh --repair --hide --selftest --no-set-bin
+   ```
 
-每次推送 tag（例如 `1.6.1`）都会触发 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)：
-构建前端（配套仓库 `dst-manage-web2`）、打包 Linux/Windows 二进制归档并附加到 GitHub Release，
-同时把本 Dockerfile 构建的镜像发布到 `ghcr.io/<owner>/dst-admin-go:<tag>` 和 `:latest`，无需任何额外的
-Secrets 配置（使用 Actions 自带的 `GITHUB_TOKEN`）。在 Fork 上运行时会自动构建同一账号下的
-`dst-manage-web2` Fork，合并到上游后则自动使用上游的前端仓库。
+   若启动器完全丢失，可去掉 `--repair` 用镜像内置 `/app/packages/linux_x86_Mod.zip` 自动重装。
+5. **验证铁律**：两个分片控制台 `KnownModIndex:GetServerModNames()` 返回空；日志仍有 `Loading mod:` 和 `[luajit] current vm type: jit`；功能模组函数仍存在。
 
-```bash
-docker pull ghcr.io/<owner>/dst-admin-go:latest
-```
-
-容器基于 Debian 运行，因此可以直接在任意能跑 Docker/Podman 的 Debian 主机上部署，无需自行编译或
-安装 Go/Node 工具链。
-
-## 手动构建
-
-### 1. 构建镜像
-
-```bash
-# 首先在项目根目录构建 Linux 二进制文件
-bash scripts/build_linux.sh
-
-# 进入 docker 目录
-cd scripts/docker
-
-# 构建并推送镜像（需要先登录 Docker Hub）
-bash docker_build.sh <version_tag>
-
-# 示例
-bash docker_build.sh 1.6.1
-```
-
-### 2. 运行容器
-
-镜像已经在构建时内置了 steamcmd 和饥荒服务器本体，所以真正**必须**挂载的只有 `/app/data`
-（面板设置、存档、管理员账号）。下面这条命令就是一个可以直接跑起来的最小示例：
-
-```bash
-mkdir -p ~/dstsave/data
-
-docker run -d \
-  --name dst-admin \
-  -p 8082:8082 \
-  -p 10888:10888/udp \
-  -p 10998:10998/udp \
-  -p 10999:10999/udp \
-  -v ~/dstsave/data:/app/data \
-  hujinbo23/dst-admin-go:latest
-```
-
-`/app/data` 下面已经包含了存档、备份（`/app/data/backup`）和 MOD 缓存
-（`/app/data/mod`），所以真正需要额外考虑的**可选**挂载只有 steamcmd 和游戏本体本身
-——挂载它们可以在容器重建/镜像升级时跳过重新安装：
-
-```bash
-mkdir -p ~/dstsave/{data,steamcmd,dst-dedicated-server}
-
-docker run -d \
-  --name dst-admin \
-  -p 8082:8082 \
-  -p 10888:10888/udp \
-  -p 10998:10998/udp \
-  -p 10999:10999/udp \
-  -v ~/dstsave/data:/app/data \
-  -v ~/dstsave/steamcmd:/app/steamcmd \
-  -v ~/dstsave/dst-dedicated-server:/app/dst-dedicated-server \
-  hujinbo23/dst-admin-go:latest
-```
-
-**迁移已有存档**：默认的存档路径固定为
-`/app/data/DoNotStarveTogether/Cluster_1`（`DoNotStarveTogether` 是饥荒本体自己在
-`persistent_storage_root` 下创建的目录，`Cluster_1` 与饥荒本体 `-cluster` 参数的默认值
-保持一致）。如果你已经有一份用其它工具/其它默认名称建立的存档，不需要在面板里改
-`cluster` 名称，直接把你的存档目录挂载到这个固定路径上即可，例如：
-
-```bash
--v ~/my-old-backup:/app/data/DoNotStarveTogether/Cluster_1
-```
-
-### 3. 访问管理面板
-
-打开浏览器访问: http://localhost:8082
-
-## 端口说明
-
-| 端口 | 协议 | 用途 |
-|-----|------|------|
-| 8082 | TCP | 管理面板 Web 访问端口 |
-| 10888 | UDP | 饥荒主世界（Master）通信端口 |
-| 10998 | UDP | 饥荒洞穴世界（Caves）端口 |
-| 10999 | UDP | 饥荒森林世界（Forest）端口 |
-
-## 数据卷
-
-容器内重要路径说明：
-
-| 容器内路径 | 用途 | 是否推荐挂载 |
-|-----------|------|-------------|
-| `/app/data` | 面板设置（`dst_config`）、游戏存档（`DoNotStarveTogether/`）、备份（`backup/`）、MOD 缓存（`mod/`）、管理员账号（`password.txt`）、SQLite 数据库、首次登录标记 —— 唯一真正需要挂载的目录 | ✅ 必须 |
-| `/app/steamcmd` | SteamCMD 安装目录 | 可选；不挂载的话容器每次都是全新安装（几十 MB，很快） |
-| `/app/dst-dedicated-server` | 饥荒服务器文件 | 可选；不挂载的话容器每次都是全新安装（app 343050 完整安装约 4.5GB，看网络情况可能需要几分钟） |
-| `/app/dst-admin-go.log` | 应用日志文件 | 可选 |
-| `/app/config.yml` | 配置文件 | 可选 |
-
-**特别说明**：
-- 面板设置、存档、备份、MOD 缓存、管理员账号、数据库、首次登录标记现在统一放在 `/app/data` 下，只挂载这一个目录即可持久化全部重要数据。
-- `/app/data/dst_config`：镜像里已经内置了默认值（steamcmd、force_install_dir、cluster、backup、mod_download_path、persistent_storage_root）；如果 `/app/data` 是一个全新的空目录，容器启动时会自动从镜像内置的默认值播种这个文件，不需要手动创建。
-- `persistent_storage_root` 直接指向 `/app/data` 本身（不是某个子目录），饥荒本体会在这之下自己创建 `DoNotStarveTogether/` 目录（这是 `-conf_dir` 参数的默认值），存档最终落在 `/app/data/DoNotStarveTogether/<cluster>/`；这样存档、面板设置等文件都是 `/app/data` 下的平级目录，不用再多一层自定义的中间目录。
-- `backup`/`mod_download_path` 的默认值也改成了 `/app/data/backup`、`/app/data/mod`；如果你想让备份或 MOD 缓存单独存放，仍然可以在面板 Settings 里把这两个字段改成任意路径，再单独挂载一个 volume 到那个路径。
-- 官方发布的镜像**不会**内置 steamcmd/游戏本体本身（app 343050 完整安装约 4.5GB，内置会让镜像体积膨胀约 20 倍）；如果你想要一个开箱即用、完全不需要联网下载的镜像，可以用 `docker build --build-arg BAKE_GAME_SERVER=true ...` 自行构建。
-- `/app/data/password.txt`：初始管理员账号信息（`admin` / `123456`），同样会在 `/app/data` 为空时自动创建；建议登录后立刻在面板里修改密码。
-- 旧版本中单独挂载 `/root/.klei/DoNotStarveTogether`、`/app/backup`、`/app/mod`、`/app/password.txt`、`/app/first` 的方式仍然可以工作（未设置 `persistent_storage_root` 时会退回旧的默认路径），但不再推荐——迁移到 `/app/data` 之后挂载点更少、也更不容易出现"改了面板设置但重启后又变回默认值"的问题。
+完整说明见 [docs/mod-hiding.md](../../docs/mod-hiding.md) 与 [docs/32bit-luajit.md](../../docs/32bit-luajit.md)。
 
 ## 镜像特性
 
-- **基础镜像**: Debian 12 (bookworm-slim)
-- **目标架构**: Linux x86_64 (amd64)
-- **已安装组件**:
-  - curl, wget - 网络工具
-  - screen - 游戏进程管理
-  - lib32gcc-s1, lib32stdc++6 - 32位运行库（饥荒服务器依赖）
-  - libcurl4-gnutls-dev - cURL 开发库
-  - procps, sudo, unzip - 系统工具
+- 基础镜像：`debian:bookworm-slim`（glibc 2.36；32 位 `libInjector.so` 最高需 `GLIBC_2.29`，满足）。
+- 默认配置：`bin=132`（32 位 LuaJIT x86）、`persistent_storage_root=/app/data`、`force_install_dir=/app/dst-dedicated-server`、`mod_download_path=/app/mod`。
+- 已内置：SteamCMD 运行时依赖（`libcurl4-gnutls-dev:i386`、`lib32gcc-s1`、`lib32stdc++6`）、`screen`、`unzip`、`curl`、`procps`、`/app/install-luajit.sh`、`/app/packages/linux_x86_Mod.zip`。
+- 入口脚本 `docker-entrypoint.sh`：首次启动播种 `/app/data/dst_config` 与默认账号；当 `bin=132` 且 LuaJIT 启动器缺失时自动执行 `install-luajit.sh --arch 32 --hide --selftest --no-set-bin`。
+- 不默认内置 DST 游戏本体（约 4.5GB）；可挂载卷复用，或用 `--build-arg BAKE_GAME_SERVER=true` 离线内置。
+- 入口自动安装 + 面板 `luajit.Service.Ensure()` 双重保障；游戏更新后仍建议手动执行上面的 `--repair` 命令并检查日志。
 
-## 配置自定义
-
-### 方法一：环境变量
-
-```bash
-docker run -d \
-  -e BIND_ADDRESS="" \
-  -e PORT=8082 \
-  -e DATABASE=dst-db \
-  hujinbo23/dst-admin-go:latest
-```
-
-### 方法二：挂载配置文件
-
-```bash
-docker run -d \
-  -p 8082:8082 \
-  -p 10888:10888/udp \
-  -p 10998:10998/udp \
-  -p 10999:10999/udp \
-  -v ~/dstsave/data:/app/data \
-  -v ~/dstsave/config.yml:/app/config.yml \
-  hujinbo23/dst-admin-go:latest
-```
-
-## Docker Compose 示例
-
-### 1. 创建数据目录
-
-```bash
-mkdir -p ~/dstsave/data
-```
-
-`~/dstsave/data` 是唯一必须提前创建的目录——首次启动时，容器会自动在里面播种
-`dst_config`（面板设置默认值）和 `password.txt`（初始管理员账号 `admin` / `123456`），
-不需要手动创建这些文件。
-
-`/app/data` 下面已经包含了存档、备份、MOD 缓存，如果还想让 `/app/steamcmd`、
-`/app/dst-dedicated-server` 也持久化（详见上面的[数据卷](#数据卷)说明，这两个是可选
-的，只是为了避免每次重建容器都重新下载），可以一并创建：
-
-```bash
-mkdir -p ~/dstsave/{steamcmd,dst-dedicated-server}
-```
-
-**目录结构**：
-```
-~/dstsave/
-├── data/                         # 面板设置、存档、备份、MOD 缓存、账号、数据库 —— 必须挂载
-├── steamcmd/                     # SteamCMD 安装目录（可选，避免每次重建容器都重新下载）
-└── dst-dedicated-server/         # 饥荒服务器文件（可选，避免每次重建容器都重新下载）
-```
-
-### 2. 创建 docker-compose.yml
+## 快速运行
 
 ```yaml
-version: '3.8'
-
 services:
-  dst-admin:
-    image: hujinbo23/dst-admin-go:latest
-    container_name: dst-admin
-    restart: unless-stopped
-    ports:
-      - "8082:8082"
-      - "10888:10888/udp"
-      - "10998:10998/udp"
-      - "10999:10999/udp"
+  dst-admin-go:
+    image: dst-admin-go:local-1.6.4-debian
+    container_name: dst-admin-go
+    init: true
+    network_mode: host
+    ulimits:
+      stack: 67108864
+      core: 0
+    tmpfs:
+      - /tmp:exec,mode:1777
     volumes:
-      # 时区同步
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
-      # 面板设置、存档、备份、MOD 缓存、账号、数据库 —— 唯一必须挂载的目录
-      - ${PWD}/dstsave/data:/app/data
-      # 以下是可选挂载
-      - ${PWD}/dstsave/steamcmd:/app/steamcmd
-      - ${PWD}/dstsave/dst-dedicated-server:/app/dst-dedicated-server
-    environment:
-      - TZ=Asia/Shanghai
+      - /data/dst/data:/app/data
+      - /data/dst/steamcmd:/app/steamcmd
+      - /data/dst/dst-dedicated-server:/app/dst-dedicated-server
+      - /data/dst/mod:/app/mod
+    restart: unless-stopped
 ```
-
-**迁移已有存档**：如果你已经有一份用其它工具或其它默认名称建立的存档，把它挂载到
-`/app/data/DoNotStarveTogether/Cluster_1`（`DoNotStarveTogether` 是饥荒本体自己创建
-的目录，默认的 `cluster` 名称固定为 `Cluster_1`，与饥荒本体自身的默认值一致），就不
-需要在面板里改任何设置：
-
-```yaml
-      - ${PWD}/my-old-backup:/app/data/DoNotStarveTogether/Cluster_1
-```
-
-### 3. 启动容器
 
 ```bash
-docker-compose up -d
+docker compose up -d
+# Web: http://<host>:8082
+# 首次默认账号：admin / 123456（请立刻修改）
 ```
 
-### 4. 查看日志
+如果是单容器 `docker run`，保留 `-p 8082:8082` 与以下 UDP 端口；实际 OpenWrt 部署使用 `network_mode: host`，无需显式端口映射。
+
+| 端口 | 协议 | 用途 |
+|---|---|---|
+| 8082 | TCP | 面板 Web |
+| 10888 | UDP | Master 通信 |
+| 10998 | UDP | Caves |
+| 10999 | UDP | Master |
+
+## 数据卷
+
+| 容器路径 | 用途 | 建议 |
+|---|---|---|
+| `/app/data` | `dst_config`、存档 `DoNotStarveTogether/`、`backup/`、`mod/`、`password.txt`、`dst-db`、`first` | **必须挂载** |
+| `/app/steamcmd` | SteamCMD 安装目录 | 建议挂载，避免重建后重下 |
+| `/app/dst-dedicated-server` | DST 游戏本体与 LuaJIT Mod | 建议挂载 |
+| `/app/mod` | 工坊模组下载缓存（`mod_download_path`） | OpenWrt 部署挂载 `/data/dst/mod` |
+| `/app/config.yml` | 面板配置 | 可选 |
+
+**迁移提示**：旧部署的 `/data/dst/dstsave`、`/data/dst/dst_config` 不会自动迁移。迁移前备份；新布局把旧 `MyDediServer`、`backup`、`mod`、`dst-db`、`password.txt` 等复制到宿主 `/data/dst/data`，并确认 `dst_config` 中 `persistent_storage_root=/app/data`、`force_install_dir=/app/dst-dedicated-server`、`mod_download_path=/app/mod`、`bin=132`。
+
+## 构建镜像
+
+### 本地手工构建
+
+镜像构建上下文必须是 `scripts/docker/`，并包含：
+
+```text
+scripts/docker/
+├── Dockerfile
+├── docker-entrypoint.sh
+├── docker_dst_config
+├── config.yml
+├── dst-admin-go              # linux/amd64 二进制
+├── dist/                     # 前端构建产物
+├── static/                   # 后端静态模板
+├── install-luajit.sh
+└── packages/linux_x86_Mod.zip
+```
 
 ```bash
-# 查看容器日志
-docker-compose logs -f
+# 1. 后端
+go test ./...
+go build -o dst-admin-go cmd/server/main.go
 
-# 查看应用日志
-docker exec -it dst-admin cat /app/dst-admin-go.log
+# 2. 前端（配套仓库）
+cd ../dst-admin-go-web && npm ci && npm run build
+
+# 3. 准备构建上下文后构建
+cd scripts/docker
+docker build --network host -t dst-admin-go:local-1.6.4-debian .
 ```
+
+### GitHub Actions 发布（GHCR）
+
+`.github/workflows/release.yml` 在推送 tag（如 `v1.6.4-luajit.1`）或手动 `workflow_dispatch` 时执行：
+
+1. 构建 `FRONTEND_REPO`（默认同账号 `dst-manage-web2`）前端；
+2. 打包 Linux/Windows 二进制并上传 artifact；
+3. 下载 `LUAJIT_X86_PACKAGE_URL`（32 位 `linux_x86_Mod.zip`）到 `scripts/docker/packages/`；
+4. 构建并推送 `ghcr.io/<owner>/dst-admin-go:<tag>` 与 `:latest`。
+
+镜像内默认路径固定，面板通过 `DST_ADMIN_CONTAINER_MODE=true` 锁定相关设置字段；如要改变路径，请修改 `docker_dst_config` / compose 挂载并重新构建，而不是只改面板。
+
+## 更新游戏后的标准流程
+
+```bash
+# 1. 停止所有世界
+# 2. 在面板触发游戏更新，或直接执行 steamcmd app_update 343050
+# 3. 恢复 LuaJIT 启动器并自检
+docker exec dst-admin-go bash /app/install-luajit.sh --repair --hide --selftest --no-set-bin
+# 4. 启动所有世界（自动隐藏模组会在启动前执行）
+# 5. 查看日志确认：Mode: 32-bit、x32、current vm type: jit
+#    控制台确认 KnownModIndex:GetServerModNames() 为 0
+```
+
+如果 DST 更新后需要重新生成 32 位特征码，请到 [DontStarveLuaJIT2](https://github.com/bailangvvkruner/DontStarveLuaJIT2) 仓库按 `docs/linux-signatures-x86-765779.md` / README 操作。
 
 ## 常见问题
 
-### 容器无法启动
-
-查看日志排查问题：
-```bash
-docker logs dst-admin
-```
-
-### 游戏端口无法访问
-
-1. 确保端口映射正确且使用 UDP 协议
-2. 检查宿主机防火墙设置：
-```bash
-# CentOS/RHEL
-firewall-cmd --add-port=10888/udp --permanent
-firewall-cmd --reload
-
-# Ubuntu/Debian
-ufw allow 10888/udp
-```
-
-### 数据持久化失败
-
-确保挂载目录有正确的权限：
-```bash
-chmod -R 755 ~/dstsave
-```
-
-### 游戏下载缓慢
-
-官方发布的镜像不内置游戏本体（约 4.5GB，内置会让镜像体积膨胀约 20 倍），所以首次启动
-需要下载 SteamCMD 和饥荒服务器文件，国内网络可能较慢。可以考虑：
-1. 挂载 `/app/steamcmd` 和 `/app/dst-dedicated-server` 为持久化目录，这样只有第一次
-   启动才需要下载，之后重建容器都会复用已下载的内容
-2. 自行用 `docker build --build-arg BAKE_GAME_SERVER=true ...` 构建一个把游戏本体
-   直接内置到镜像里的版本，首次启动完全不需要联网下载（代价是镜像体积会大很多）
-3. 使用代理加速 Steam 下载
-
-## 性能建议
-
-- **最低配置**: 2 核 CPU, 2GB 内存, 10GB 磁盘
-- **推荐配置**: 4 核 CPU, 4GB 内存, 20GB 磁盘
-- **生产环境**: 根据玩家数量和世界复杂度适当增加资源
-
-## 注意事项
-
-1. 生产环境建议使用固定版本标签，避免使用 `latest`
-2. 定期备份 `~/dstsave` 目录，里面包含所有重要数据
-3. 游戏端口必须使用 UDP 协议，TCP 无法正常工作
-4. 容器重启后游戏进程需要手动启动（通过管理面板）
-5. 首次启动会自动下载 SteamCMD 和饥荒服务器文件，需要一定时间
-6. 所有数据统一存放在 `~/dstsave` 目录，便于管理和备份
+| 现象 | 处理 |
+|---|---|
+| 面板显示旧前端 | 重建镜像并重新创建容器；仅 `docker cp dist` 不会在下次 `compose up` 保留 |
+| `GLIBCXX_3.4.31 not found` | 启动了泄露测试路径的旧启动器；执行 `docker exec dst-admin-go bash /app/install-luajit.sh --repair --hide --selftest --no-set-bin` |
+| 启动器又变成官方 ELF | SteamCMD 更新覆盖；重新执行 `--repair` |
+| 地面清理Pro/LuaJIT 出现在服务器列表 | 确认用面板启动（自动隐藏），查看日志 `已自动隐藏模组: ...`；必要时重启世界触发 |
+| 容器重建后配置丢失 | 确认 `/data/dst/data:/app/data` 已挂载；不要只写容器内 `/app/dst_config` |
 
 ## 相关链接
 
-- [Docker Hub 镜像](https://hub.docker.com/r/hujinbo23/dst-admin-go)
-- [GitHub 项目主页](https://github.com/hujinbo23/dst-admin-go)
-- [饥荒联机版官方 Wiki](https://dontstarve.fandom.com/wiki/Don%27t_Starve_Together)
+- [dst-admin-go 仓库](https://github.com/bailangvvkruner/dst-admin-go)
+- [dst-manage-web2 前端](https://github.com/bailangvvkruner/dst-manage-web2)
+- [DontStarveLuaJIT2 32 位分支](https://github.com/bailangvvkruner/DontStarveLuaJIT2)
+- [上游 dst-admin-go](https://github.com/carrot-hu23/dst-admin-go)

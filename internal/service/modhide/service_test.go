@@ -1,0 +1,123 @@
+package modhide
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"dst-admin-go/internal/service/dstConfig"
+)
+
+type fakeConfig struct {
+	cfg dstConfig.DstConfig
+}
+
+func (f fakeConfig) GetDstConfig(string) (dstConfig.DstConfig, error) { return f.cfg, nil }
+func (f fakeConfig) SaveDstConfig(string, dstConfig.DstConfig) error  { return nil }
+
+func writeModInfo(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHideAppliesIronRuleToLocalUgcAndCache(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "dst")
+	cache := filepath.Join(root, "modcache")
+
+	local := filepath.Join(game, "mods", "DontStarveLuaJit2", "modinfo.lua")
+	writeModInfo(t, local, strings.Join([]string{
+		"-- all_clients_require_mod = true comment must not skip",
+		"name = \"DontStarveLuaJit2\"",
+		"all_clients_require_mod = false",
+		"client_only_mod = false",
+		"server_only_mod = true",
+		"server_filter_tags = {\"DontStarveLuaJit2\"} -- keep comment",
+		"",
+	}, "\n"))
+
+	master := filepath.Join(game, "ugc_mods", "MyDediServer", "Master", "content", "322330", "3757274642", "modinfo.lua")
+	writeModInfo(t, master, "name = \"地面清理Pro\"\napi_version = 10\ndst_compatible = true\nall_clients_require_mod = false\n")
+
+	caves := filepath.Join(game, "ugc_mods", "MyDediServer", "Caves", "content", "322330", "3757274642", "modinfo.lua")
+	writeModInfo(t, caves, "name = \"地面清理Pro\"\r\nall_clients_require_mod = false\r\n")
+
+	clientRequired := filepath.Join(cache, "steamapps", "workshop", "content", "322330", "111", "modinfo.lua")
+	originalClientRequired := "name = \"Client Required\"\napi_version = 10\nall_clients_require_mod = true\n"
+	writeModInfo(t, clientRequired, originalClientRequired)
+
+	cachedSafe := filepath.Join(cache, "steamapps", "workshop", "content", "322330", "222", "modinfo.lua")
+	writeModInfo(t, cachedSafe, "name = \"Safe Cache Mod\"\napi_version = 10\n")
+
+	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Mod_download_path: cache,
+	}})
+	result, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if len(result.Hidden) != 4 {
+		t.Fatalf("expected 4 changed files, got %v", result.Hidden)
+	}
+	if len(result.Skipped) != 1 || result.Skipped[0] != clientRequired {
+		t.Fatalf("expected client-required mod to be skipped, got %v", result.Skipped)
+	}
+
+	localData, _ := os.ReadFile(local)
+	localText := string(localData)
+	for _, want := range []string{
+		"-- all_clients_require_mod = true comment must not skip",
+		"client_only_mod = true",
+		"server_only_mod = false",
+		"server_filter_tags = {} -- keep comment",
+	} {
+		if !strings.Contains(localText, want) {
+			t.Errorf("local modinfo missing %q:\n%s", want, localText)
+		}
+	}
+	if strings.Contains(localText, "server_filter_tags = {\"DontStarveLuaJit2\"}") {
+		t.Errorf("local modinfo tags not cleared:\n%s", localText)
+	}
+
+	masterData, _ := os.ReadFile(master)
+	masterText := string(masterData)
+	for _, want := range []string{"client_only_mod = true", "server_only_mod = false", "server_filter_tags = {}"} {
+		if !strings.Contains(masterText, want) {
+			t.Errorf("master modinfo missing %q:\n%s", want, masterText)
+		}
+	}
+
+	cavesData, _ := os.ReadFile(caves)
+	cavesText := string(cavesData)
+	if !strings.Contains(cavesText, "client_only_mod = true\r\nserver_only_mod = false\r\nserver_filter_tags = {}\r\n") {
+		t.Errorf("caves modinfo should preserve CRLF and insert flags:\n%q", cavesText)
+	}
+
+	clientData, _ := os.ReadFile(clientRequired)
+	if string(clientData) != originalClientRequired {
+		t.Errorf("client-required mod must not be modified:\n%s", string(clientData))
+	}
+
+	cacheData, _ := os.ReadFile(cachedSafe)
+	if !strings.Contains(string(cacheData), "client_only_mod = true") {
+		t.Errorf("cache modinfo not hidden:\n%s", string(cacheData))
+	}
+
+	second, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Hidden) != 0 {
+		t.Fatalf("second hide should be idempotent, changed: %v", second.Hidden)
+	}
+}

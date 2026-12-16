@@ -1,99 +1,109 @@
-# dst-admin-go
-> Panel de administración web para dst-admin-go
+# dst-admin-go (rama Linux de 32 bits con LuaJIT)
+
+[English](README-EN.md) / [中文](README.md) / [Español](README-ES.md)
+
+> Rama de `dst-admin-go` para servidores dedicados de DST **Linux de 32 bits**: gestión de LuaJIT x86 (`bin=132`), imagen Docker Debian 12 y lista de mods “limpia / sin mods”.
 >
-> Vista previa https://carrot-hu23.github.io/dst-admin-go-preview/
+> Proyecto original: [carrot-hu23/dst-admin-go](https://github.com/carrot-hu23/dst-admin-go)
+> Inyector LuaJIT de 32 bits: [bailangvvkruner/DontStarveLuaJIT2](https://github.com/bailangvvkruner/DontStarveLuaJIT2)
+> Interfaz web: [bailangvvkruner/dst-manage-web2](https://github.com/bailangvvkruner/dst-manage-web2)
 
-[English](README-EN.md)/[中文](README.md)/[Español](README-ES.md)
+## Regla de hierro: ocultar mods (servidor “sin mods”)
 
-**Ahora soporta plataformas Windows y Linux**
+Documentación completa: [docs/mod-hiding.md](docs/mod-hiding.md) (en chino).
 
-## Acerca de
+1. **Ocultar no es desinstalar**: no borres el mod de `modoverrides.lua`; el servidor dejaría de cargarlo.
+2. **Edita solo `modinfo.lua`:**
+   ```lua
+   client_only_mod    = true
+   server_only_mod    = false
+   server_filter_tags = {}
+   ```
+3. **Solo oculta mods que el cliente no necesita**: si `all_clients_require_mod = true`, sáltalo o romperás la sincronización con los clientes.
+4. **Aplica a todas las copias**: `mods/*/modinfo.lua`, `ugc_mods/<cluster>/<shard>/content/322330/*/modinfo.lua` y la caché de Workshop en `mod_download_path`.
+5. **Reaplica antes de cada inicio del mundo**: Steam/el panel sobrescriben `modinfo.lua`. Este panel ya lo hace automáticamente e idempotentemente con `internal/service/modhide` en `Start` / `StartAll`.
+6. **Verifica tras arrancar**:
+   - `KnownModIndex:GetServerModNames()` devuelve 0 mods;
+   - el log sigue mostrando `Loading mod: ...` y las funciones del mod existen (p. ej. `type(gc_clean) == "function"`).
+7. **LuaJIT es especial**: tras actualizar DST, vuelve a ejecutar `install-luajit.sh --repair --hide --selftest --no-set-bin` (o `Mod/install_linux.sh`).
 
-DST Admin Go es un panel de administración web para servidores dedicados de "Don't Starve Together", escrito en Go. Características principales:
+## Características
 
-- 🚀 **Despliegue sencillo**: Un único binario ejecutable, sin configuración compleja
-- 💾 **Bajo consumo de recursos**: Desarrollado en Go, huella de memoria mínima y alto rendimiento
-- 🎨 **Interfaz moderna**: Interfaz web limpia e intuitiva
-- ⚙️ **Repleto de funciones**:
-  - Configuración visual de las salas y los parámetros del mundo
-  - Gestión y configuración de mods en línea
-  - Soporte para múltiples clústeres y múltiples mundos
-  - Copias de seguridad de partidas y restauración de snapshots
-  - Gestión de jugadores (lista blanca, lista negra, administradores)
-  - Visualización de logs en tiempo real y consola del juego
-  - Detección automática de actualizaciones del servidor del juego
+- Gestión de LuaJIT de 32 bits (`bin=132`, `bin=32`), estado, instalación/reparación, autodiagnóstico y ocultación.
+- Paquete de 32 bits incluido en la imagen: `/app/packages/linux_x86_Mod.zip`; `/app/install-luajit.sh` lo usa sin conexión y comprueba glibc.
+- Reparación automática del lanzador en el entrypoint y antes de iniciar mundos.
+- Ocultación automática de mods (`internal/service/modhide`), conservando comentarios/CRLF y omitiendo mods requeridos por clientes.
+- Selector de mundo con “Todos los mundos (sincronizar)” para guardar/activar/eliminar en todos los shards.
+- Directorio único `/app/data` para configuración, partidas, copias, caché de mods, base SQLite y logs.
 
-## Vista previa
+## Despliegue rápido (Docker)
 
-![首页效果](docs/image/dashboard.png)
-![首页效果](docs/image/panel.png)
-![首页效果](docs/image/toomanyitemplus.png)
-![首页效果](docs/image/player.png)
-![房间效果](docs/image/home.png)
-![世界效果](docs/image/level.png)
-![世界效果](docs/image/selectormod.png)
-![模组效果](docs/image/mod1.png)
-![模组效果](docs/image/mod3.png)
-![模组效果](docs/image/mod2.png)
-![日志效果](docs/image/playerlog.png)
-![大厅效果](docs/image/lobby.png)
+Imagen basada en **Debian 12 (bookworm-slim)**, `bin=132` por defecto y paquete LuaJIT de 32 bits integrado.
 
-
-
-## Ejecución
-
-**Edita config.yml**
 ```yaml
-# Dirección de bind
-bindAddress: ""
-# Puerto
-port: 8082
-# Base de datos
-database: dst-db
+services:
+  dst-admin-go:
+    image: dst-admin-go:local-1.6.4-debian
+    container_name: dst-admin-go
+    init: true
+    network_mode: host
+    ulimits:
+      stack: 67108864
+      core: 0
+    tmpfs:
+      - /tmp:exec,mode:1777
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /data/dst/data:/app/data
+      - /data/dst/steamcmd:/app/steamcmd
+      - /data/dst/dst-dedicated-server:/app/dst-dedicated-server
+      - /data/dst/mod:/app/mod
+    restart: unless-stopped
 ```
 
-Ejecutar
 ```bash
-go mod tidy
-go run cmd/server/main.go
+docker compose up -d
+# Abre http://<host>:8082 ; usuario inicial admin / 123456
+# Cambia la contraseña y verifica bin=132 en /app/data/dst_config
 ```
 
-## Compilación
+Más detalles en [scripts/docker/README.md](scripts/docker/README.md) y [docs/32bit-luajit.md](docs/32bit-luajit.md).
 
-### Compilar para Linux
+## Modos de inicio (`bin`)
+
+| `bin` | Modo |
+|---|---|
+| `32` | Servidor oficial de 32 bits (sin LuaJIT) |
+| `132` | **LuaJIT x86 de 32 bits (recomendado/por defecto)** |
+| `64` | Servidor oficial de 64 bits |
+| `100` | LuaJIT x64 |
+| `164` | 64 bits + parche de rendimiento |
+| `200` | LuaJIT x64 + parche de rendimiento |
+| `86` | box86 |
+| `2664` | box64 / arm64 |
+
+## Compilación y publicación
+
+- `.github/workflows/release.yml` (tag o `workflow_dispatch`) compila el frontend `dst-manage-web2`, empaqueta binarios, descarga `LUAJIT_X86_PACKAGE_URL` y publica `ghcr.io/<owner>/dst-admin-go`.
+- Construcción local:
 
 ```bash
 bash scripts/build_linux.sh
-# Salida: dst-admin-go (binario Linux amd64)
+cd scripts/docker
+docker build --network host -t dst-admin-go:local-1.6.4-debian .
 ```
 
-### Compilar para Windows
+## Desarrollo y pruebas
 
 ```bash
-bash scripts/build_window.sh
-# Salida: dst-admin-go.exe (binario Windows amd64)
-```
-
-### Compilación cruzada de Windows a Linux
-
-```cmd
-# Abrir cmd
-set GOARCH=amd64
-set GOOS=linux
+go test ./...
 go build -o dst-admin-go cmd/server/main.go
+
+cd ../dst-admin-go-web && npm ci && npm run build
 ```
 
-## Contenedor (Docker)
+Consulta [CLAUDE.md](CLAUDE.md) para la arquitectura y reglas de desarrollo.
 
-Cada release publica una imagen multiplataforma en GHCR, lista para ejecutarse en cualquier host
-con Docker o Podman (incluido Debian) sin necesidad de instalar Go ni Node:
+## Licencia
 
-```bash
-docker pull ghcr.io/<owner>/dst-admin-go:latest
-```
-
-Consulta [`scripts/docker/README.md`](scripts/docker/README.md) para variables de entorno, volúmenes
-recomendados y un ejemplo de `docker-compose.yml`.
-
-## Grupo de QQ
-![QQ 群](docs/image/饥荒开服面板交流issue群聊二维码.png)
+Ver [LICENSE](LICENSE).

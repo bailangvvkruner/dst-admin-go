@@ -6,6 +6,7 @@ import (
 	"dst-admin-go/internal/config"
 	"dst-admin-go/internal/middleware"
 	"dst-admin-go/internal/service/archive"
+	"dst-admin-go/internal/service/autoCheck"
 	"dst-admin-go/internal/service/backup"
 	"dst-admin-go/internal/service/dstConfig"
 	"dst-admin-go/internal/service/dstMap"
@@ -137,6 +138,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	playerService := player.NewPlayerService(resolverService)
 	gameArchiveService := gameArchive.NewGameArchive(gameConfigService, levelService, resolverService, patchService)
 	modService := mod.NewModService(db, dstConfigService, resolverService)
+	autoCheckService := autoCheck.NewService(db, gameProcess, updateService, dstConfigService, levelConfigUtils, resolverService, modService)
 	scheduleService := schedule.NewScheduleService(db, gameProcess, backupService, updateService, dstConfigService)
 
 	dstMapGenerator := dstMap.NewDSTMapGenerator()
@@ -162,6 +164,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	statisticsHandler := handler.NewStatisticsHandler()
 	modHandler := handler.NewModHandler(modService, dstConfigService)
 	scheduleHandler := handler.NewScheduleHandler(scheduleService)
+	autoCheckHandler := handler.NewAutoCheckHandler(autoCheckService)
 
 	// 中间件
 	router.Use(middleware.Authentication(loginService))
@@ -186,6 +189,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	statisticsHandler.RegisterRoute(router)
 	modHandler.RegisterRoute(router)
 	scheduleHandler.RegisterRoute(router)
+	autoCheckHandler.RegisterRoute(router)
 	handler.NewFlPatchHandler(patchService).RegisterRoute(router)
 
 }

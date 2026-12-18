@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"dst-admin-go/internal/database"
 	"dst-admin-go/internal/middleware"
+	"dst-admin-go/internal/model"
 	"dst-admin-go/internal/pkg/context"
 	"dst-admin-go/internal/pkg/response"
 	"dst-admin-go/internal/pkg/utils/systemUtils"
@@ -29,6 +31,36 @@ var levelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 func isValidLevelName(name string) bool {
 	return levelNamePattern.MatchString(name)
+}
+
+func recordGameAction(clusterName, levelName string, action model.Action) {
+	if database.Db == nil {
+		return
+	}
+	if err := database.Db.Create(&model.LogRecord{
+		Action:      action,
+		ClusterName: clusterName,
+		LevelName:   levelName,
+	}).Error; err != nil {
+		log.Printf("记录世界操作失败: cluster=%s level=%s action=%d err=%v", clusterName, levelName, action, err)
+	}
+}
+
+func (p *GameHandler) recordAllLevels(clusterName string, action model.Action) {
+	names := []string{"Master", "Caves"}
+	if p.levelConfigUtils != nil {
+		if cfg, err := p.levelConfigUtils.GetLevelConfig(clusterName); err == nil && cfg != nil && len(cfg.LevelList) > 0 {
+			names = names[:0]
+			for _, item := range cfg.LevelList {
+				if item.File != "" {
+					names = append(names, item.File)
+				}
+			}
+		}
+	}
+	for _, name := range names {
+		recordGameAction(clusterName, name, action)
+	}
 }
 
 type GameHandler struct {
@@ -84,6 +116,7 @@ func (p *GameHandler) Stop(ctx *gin.Context) {
 		ctx.JSON(400, response.Response{Code: 400, Msg: "invalid levelName"})
 		return
 	}
+	recordGameAction(clusterName, levelName, model.STOP)
 	err := p.process.Stop(clusterName, levelName)
 	if err != nil {
 		ctx.JSON(http.StatusOK, response.Response{Code: 500, Msg: "failed to stop game server: " + err.Error()})
@@ -115,6 +148,7 @@ func (p *GameHandler) Start(ctx *gin.Context) {
 		ctx.JSON(400, response.Response{Code: 400, Msg: "invalid levelName"})
 		return
 	}
+	recordGameAction(clusterName, levelName, model.RUN)
 	err := p.process.Start(clusterName, levelName)
 	if err != nil {
 		ctx.JSON(http.StatusOK, response.Response{Code: 500, Msg: "failed to start game server: " + err.Error()})
@@ -133,6 +167,7 @@ func (p *GameHandler) Start(ctx *gin.Context) {
 // @Router /api/game/start/all [get]
 func (p *GameHandler) StartAll(ctx *gin.Context) {
 	clusterName := context.GetClusterName(ctx)
+	p.recordAllLevels(clusterName, model.RUN)
 	err := p.process.StartAll(clusterName)
 	if err != nil {
 		ctx.JSON(http.StatusOK, response.Response{Code: 500, Msg: "failed to start all game servers: " + err.Error()})
@@ -151,6 +186,7 @@ func (p *GameHandler) StartAll(ctx *gin.Context) {
 // @Router /api/game/stop/all [get]
 func (p *GameHandler) StopAll(ctx *gin.Context) {
 	clusterName := context.GetClusterName(ctx)
+	p.recordAllLevels(clusterName, model.STOP)
 	err := p.process.StopAll(clusterName)
 	if err != nil {
 		ctx.JSON(http.StatusOK, response.Response{Code: 500, Msg: "failed to stop all game servers: " + err.Error()})

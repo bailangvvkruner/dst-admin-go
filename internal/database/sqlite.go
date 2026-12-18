@@ -41,6 +41,7 @@ func InitDB(config *config.Config) *gorm.DB {
 		&model.BackupSnapshot{},
 		&model.LogRecord{},
 		&model.KV{},
+		&model.TmiAutomation{},
 	)
 	if err != nil {
 		log.Println("AutoMigrate error", err)

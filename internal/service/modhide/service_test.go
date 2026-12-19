@@ -198,3 +198,69 @@ func TestForceHideIncludesClientRequiredMods(t *testing.T) {
 		t.Fatalf("force-hidden modinfo missing flags:\n%s", string(data))
 	}
 }
+
+func TestHideCollapsesMultilineAndDuplicateServerFilterTags(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "dst")
+	path := filepath.Join(game, "ugc_mods", "MyDediServer", "Master", "content", "322330", "2287303119", "modinfo.lua")
+	writeModInfo(t, path, strings.Join([]string{
+		`name = "Show Me"`,
+		`all_clients_require_mod = true`,
+		`server_filter_tags = {}`,
+		`client_only_mod = false`,
+		`server_only_mod = false`,
+		`api_version = 10`,
+		`server_filter_tags = {`,
+		`    "showme " .. version,`,
+		`    "show me new",`,
+		`}`,
+		``,
+	}, "\n"))
+
+	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Hide_mods:         dstConfig.HideModsHide,
+	}})
+	if _, err := svc.Hide("MyDediServer"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	text := string(data)
+	for _, want := range []string{"client_only_mod = true", "server_only_mod = false", "server_filter_tags = {}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("modinfo missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "show me new") || strings.Contains(text, `"showme " .. version`) {
+		t.Errorf("multiline server_filter_tags block was not removed:\n%s", text)
+	}
+	if got := strings.Count(text, "server_filter_tags"); got != 1 {
+		t.Errorf("expected exactly one server_filter_tags assignment, got %d:\n%s", got, text)
+	}
+
+	second, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Hidden) != 0 {
+		t.Fatalf("second hide should be idempotent, changed: %v", second.Hidden)
+	}
+
+	offSvc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Hide_mods:         dstConfig.HideModsOff,
+	}})
+	if _, err := offSvc.Hide("MyDediServer"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	text = string(data)
+	for _, want := range []string{"client_only_mod = false", "server_only_mod = false", "server_filter_tags = {}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("shown modinfo missing %q:\n%s", want, text)
+		}
+	}
+	if got := strings.Count(text, "server_filter_tags"); got != 1 {
+		t.Errorf("expected exactly one server_filter_tags assignment after off mode, got %d:\n%s", got, text)
+	}
+}

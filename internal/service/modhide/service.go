@@ -39,7 +39,7 @@ var (
 	allClientsRequireTrueRe = regexp.MustCompile(`^[ \t]*all_clients_require_mod[ \t]*=[ \t]*true\b`)
 	clientOnlyLineRe        = regexp.MustCompile(`^([ \t]*client_only_mod[ \t]*=[ \t]*)(true|false)(.*)$`)
 	serverOnlyLineRe        = regexp.MustCompile(`^([ \t]*server_only_mod[ \t]*=[ \t]*)(true|false)(.*)$`)
-	serverFilterTagsLineRe  = regexp.MustCompile(`^([ \t]*server_filter_tags[ \t]*=[ \t]*)\{[^}]*\}(.*)$`)
+	serverFilterTagsStartRe = regexp.MustCompile(`^([ \t]*server_filter_tags[ \t]*=[ \t]*)(\{.*)$`)
 	anchorLineRe            = regexp.MustCompile(`^[ \t]*(all_clients_require_mod|api_version|dst_compatible)[ \t]*=`)
 )
 
@@ -241,7 +241,7 @@ func hideModInfoFile(path string, force bool) (string, error) {
 
 	hasClientOnly := false
 	hasServerOnly := false
-	hasFilterTags := false
+	lines, hasFilterTags := normalizeServerFilterTags(lines)
 	for i, line := range lines {
 		if isCommentLine(line) {
 			continue
@@ -254,11 +254,6 @@ func hideModInfoFile(path string, force bool) (string, error) {
 		if m := serverOnlyLineRe.FindStringSubmatch(line); m != nil {
 			hasServerOnly = true
 			lines[i] = m[1] + "false" + m[3]
-			continue
-		}
-		if m := serverFilterTagsLineRe.FindStringSubmatch(line); m != nil {
-			hasFilterTags = true
-			lines[i] = m[1] + "{}" + m[2]
 		}
 	}
 
@@ -311,6 +306,7 @@ func showModInfoFile(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lines, _ = normalizeServerFilterTags(lines)
 	for i, line := range lines {
 		if isCommentLine(line) {
 			continue
@@ -321,13 +317,93 @@ func showModInfoFile(path string) (string, error) {
 		}
 		if m := serverOnlyLineRe.FindStringSubmatch(line); m != nil {
 			lines[i] = m[1] + "false" + m[3]
-			continue
-		}
-		if m := serverFilterTagsLineRe.FindStringSubmatch(line); m != nil {
-			lines[i] = m[1] + "{}" + m[2]
 		}
 	}
 	return writeModInfoLines(path, info, original, lines, crlf)
+}
+
+// normalizeServerFilterTags collapses every active server_filter_tags
+// assignment, including multi-line table blocks, into a single "{}" line.
+// Mods such as Show Me assign server_filter_tags twice (one of them a
+// multi-line table); a line-based regex would insert another empty assignment
+// and leave the later table to override it at Lua runtime.
+func normalizeServerFilterTags(lines []string) ([]string, bool) {
+	out := make([]string, 0, len(lines))
+	replaced := false
+	for i := 0; i < len(lines); {
+		line := lines[i]
+		if isCommentLine(line) {
+			out = append(out, line)
+			i++
+			continue
+		}
+		m := serverFilterTagsStartRe.FindStringSubmatch(line)
+		if m == nil {
+			out = append(out, line)
+			i++
+			continue
+		}
+		endLine, endCol, ok := findTableBlockEnd(lines, i, len(m[1]))
+		if !ok {
+			out = append(out, line)
+			i++
+			continue
+		}
+		suffix := lines[endLine][endCol+1:]
+		if !replaced {
+			out = append(out, m[1]+"{}"+suffix)
+			replaced = true
+		}
+		i = endLine + 1
+	}
+	return out, replaced
+}
+
+// findTableBlockEnd finds the closing '}' for the table beginning at
+// lines[startLine][startCol]. It skips string literals, escapes and Lua line
+// comments so braces inside values do not prematurely end the table.
+func findTableBlockEnd(lines []string, startLine, startCol int) (int, int, bool) {
+	depth := 0
+	var quote byte
+	for li := startLine; li < len(lines); li++ {
+		line := lines[li]
+		col := 0
+		if li == startLine {
+			col = startCol
+		}
+		for col < len(line) {
+			c := line[col]
+			if quote != 0 {
+				if c == '\\' {
+					col += 2
+					continue
+				}
+				if c == quote {
+					quote = 0
+				}
+				col++
+				continue
+			}
+			if c == '"' || c == '\'' {
+				quote = c
+				col++
+				continue
+			}
+			if c == '-' && col+1 < len(line) && line[col+1] == '-' {
+				break
+			}
+			if c == '{' {
+				depth++
+			} else if c == '}' {
+				depth--
+				if depth == 0 {
+					return li, col, true
+				}
+			}
+			col++
+		}
+	}
+	return 0, 0, false
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

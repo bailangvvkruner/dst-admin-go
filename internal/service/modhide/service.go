@@ -43,15 +43,6 @@ var (
 	anchorLineRe            = regexp.MustCompile(`^[ \t]*(all_clients_require_mod|api_version|dst_compatible)[ \t]*=`)
 )
 
-// hideExemptModIDs lists mods that must stay visible to DST's server mod list.
-// DST creates actionreplica.modactioncomponents only for
-// ModManager:GetEnabledServerModNames(), which excludes client_only_mod mods.
-// A mod that calls AddComponentAction in its server-side modmain will crash
-// when hidden with client_only_mod=true, so keep it visible instead.
-var hideExemptModIDs = map[string]struct{}{
-	"1916988643": {}, // 纯净辅助: uses AddComponentAction in server modules
-}
-
 type Service struct {
 	config dstConfig.Config
 	mu     sync.Mutex
@@ -121,20 +112,6 @@ func (s *Service) Hide(clusterName string) (Result, error) {
 
 	force := mode == dstConfig.HideModsHide
 	for _, path := range files {
-		if isHideExemptPath(path) {
-			action, err := showModInfoFile(path)
-			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, err))
-				log.Printf("保持模组可见失败: %s: %v", path, err)
-				continue
-			}
-			if action == "changed" {
-				result.Shown = append(result.Shown, path)
-			}
-			result.Skipped = append(result.Skipped, path)
-			log.Printf("跳过隐藏（使用服务端 AddComponentAction，隐藏会破坏 actionreplica）: %s", path)
-			continue
-		}
 		action, err := hideModInfoFile(path, force)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, err))
@@ -151,17 +128,6 @@ func (s *Service) Hide(clusterName string) (Result, error) {
 		}
 	}
 	return result, nil
-}
-
-func isHideExemptPath(path string) bool {
-	clean := filepath.ToSlash(filepath.Clean(path))
-	for id := range hideExemptModIDs {
-		if strings.Contains(clean, "/content/322330/"+id+"/") ||
-			strings.Contains(clean, "/mods/workshop-"+id+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 func collectModInfoFiles(cfg dstConfig.DstConfig, game, clusterName string) []string {

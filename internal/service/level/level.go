@@ -233,6 +233,7 @@ func (l *LevelService) UpdateLevel(clusterName string, level *levelConfig.LevelI
 func (l *LevelService) updateLevel(clusterName string, level *levelConfig.LevelInfo) error {
 	levelFolderPath := filepath.Join(l.resolver.ClusterPath(clusterName), level.Uuid)
 	fileUtils.CreateDirIfNotExists(levelFolderPath)
+	l.preserveMissingLevelFields(levelFolderPath, level)
 	l.initLevel(levelFolderPath, level)
 
 	// 记录level.json 文件
@@ -307,6 +308,55 @@ func (l *LevelService) DeleteLevel(clusterName string, levelName string) error {
 	// TODO 同时删除定时任务和自动维护
 
 	return err
+}
+
+// isZeroServerIni 判断传入的 server_ini 是否为未提供的全零值。
+// 面板旧缓存/状态轮询可能只提交 modoverrides 而遗漏 server_ini，
+// 不能因此把 server.ini 写成全零（会导致 encode_user_path=false，玩家角色丢失）。
+func isZeroServerIni(serverIni levelConfig.ServerIni) bool {
+	return serverIni.ServerPort == 0 &&
+		!serverIni.IsMaster &&
+		serverIni.Name == "" &&
+		serverIni.Id == 0 &&
+		!serverIni.EncodeUserPath &&
+		serverIni.AuthenticationPort == 0 &&
+		serverIni.MasterServerPort == 0
+}
+
+// preserveMissingLevelFields 在更新世界配置时保留请求中缺失的字段，
+// 避免仅保存模组配置就清空 server.ini / leveldataoverride.lua。
+func (l *LevelService) preserveMissingLevelFields(levelFolderPath string, level *levelConfig.LevelInfo) {
+	serverIniPath := filepath.Join(levelFolderPath, "server.ini")
+	if isZeroServerIni(level.ServerIni) {
+		if fileUtils.Exists(serverIniPath) {
+			existing := l.GetServerIni(serverIniPath, level.Uuid == "Master")
+			if !isZeroServerIni(existing) {
+				level.ServerIni = existing
+			}
+		}
+		if isZeroServerIni(level.ServerIni) {
+			if level.Uuid == "Master" {
+				level.ServerIni = levelConfig.NewMasterServerIni()
+			} else {
+				level.ServerIni = levelConfig.NewCavesServerIni()
+				if level.Uuid != "" && level.Uuid != "Caves" {
+					level.ServerIni.Name = level.Uuid
+				}
+			}
+		}
+	}
+
+	if level.Leveldataoverride == "" {
+		if content, err := fileUtils.ReadFile(filepath.Join(levelFolderPath, "leveldataoverride.lua")); err == nil && content != "" {
+			level.Leveldataoverride = content
+		}
+	}
+
+	if level.Modoverrides == "" {
+		if content, err := fileUtils.ReadFile(filepath.Join(levelFolderPath, "modoverrides.lua")); err == nil && content != "" {
+			level.Modoverrides = content
+		}
+	}
 }
 
 // initLevel 初始化关卡文件

@@ -264,3 +264,61 @@ func TestHideCollapsesMultilineAndDuplicateServerFilterTags(t *testing.T) {
 		t.Errorf("expected exactly one server_filter_tags assignment after off mode, got %d:\n%s", got, text)
 	}
 }
+
+func TestHideExemptsServerComponentActionMod(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "dst")
+	exemptPath := filepath.Join(game, "ugc_mods", "MyDediServer", "Master", "content", "322330", "1916988643", "modinfo.lua")
+	writeModInfo(t, exemptPath, strings.Join([]string{
+		`name = "纯净辅助"`,
+		`all_clients_require_mod = true`,
+		`client_only_mod = true`,
+		`server_only_mod = true`,
+		`api_version = 10`,
+		``,
+	}, "\n"))
+	otherPath := filepath.Join(game, "ugc_mods", "MyDediServer", "Master", "content", "322330", "3757274642", "modinfo.lua")
+	writeModInfo(t, otherPath, strings.Join([]string{
+		`name = "cleanupPro"`,
+		`all_clients_require_mod = true`,
+		`client_only_mod = false`,
+		`api_version = 10`,
+		``,
+	}, "\n"))
+
+	svc := NewService(fakeConfig{cfg: dstConfig.DstConfig{
+		Force_install_dir: game,
+		Hide_mods:         dstConfig.HideModsHide,
+	}})
+	result, err := svc.Hide("MyDediServer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exemptData, _ := os.ReadFile(exemptPath)
+	exemptText := string(exemptData)
+	if strings.Contains(exemptText, "client_only_mod = true") {
+		t.Fatalf("exempt mod must not be made client_only:\n%s", exemptText)
+	}
+	if !strings.Contains(exemptText, "server_only_mod = false") {
+		t.Fatalf("exempt mod should be shown server_only_mod = false:\n%s", exemptText)
+	}
+	otherData, _ := os.ReadFile(otherPath)
+	if !strings.Contains(string(otherData), "client_only_mod = true") {
+		t.Fatalf("non-exempt mod should still be force hidden:\n%s", string(otherData))
+	}
+	if !containsString(result.Skipped, exemptPath) {
+		t.Fatalf("expected exempt mod in skipped, got %v", result.Skipped)
+	}
+	if !containsString(result.Hidden, otherPath) {
+		t.Fatalf("expected other mod in hidden, got %v", result.Hidden)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}

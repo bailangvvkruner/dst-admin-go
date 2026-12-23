@@ -23,9 +23,9 @@ type AutoCheck struct {
 	// before the IDLE_RESET task resets the world.
 	IdleDays int `json:"idleDays"`
 
-	// LastActiveAt records the last time a real player was seen online, and
+	// LastJoinAt records the last time a real player joined the game, and
 	// LastResetAt records the last automatic idle reset. They are maintained
 	// by the auto-check service, not by the settings UI.
-	LastActiveAt *time.Time `json:"lastActiveAt,omitempty"`
-	LastResetAt  *time.Time `json:"lastResetAt,omitempty"`
+	LastJoinAt  *time.Time `json:"lastJoinAt,omitempty"`
+	LastResetAt *time.Time `json:"lastResetAt,omitempty"`
 }

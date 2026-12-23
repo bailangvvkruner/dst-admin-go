@@ -141,7 +141,7 @@ func mergeRow(dst *model.AutoCheck, src *model.AutoCheck) {
 	dst.Sleep = src.Sleep
 	dst.Interval = src.Interval
 	dst.IdleDays = src.IdleDays
-	dst.LastActiveAt = src.LastActiveAt
+	dst.LastJoinAt = src.LastJoinAt
 	dst.LastResetAt = src.LastResetAt
 	if strings.TrimSpace(src.Uuid) != "" {
 		dst.Uuid = src.Uuid
@@ -235,8 +235,31 @@ func (s *Service) List(clusterName, checkType string) ([]model.AutoCheck, error)
 		if matched != nil {
 			mergeRow(&result[i], matched)
 		}
+		if result[i].CheckType == CheckTypeIdleReset {
+			if joinAt := s.lastPlayerJoinAt(clusterName); joinAt != nil && (result[i].LastJoinAt == nil || joinAt.After(*result[i].LastJoinAt)) {
+				result[i].LastJoinAt = joinAt
+			}
+		}
 	}
 	return result, nil
+}
+
+// lastPlayerJoinAt returns the wall-clock time of the latest real player join
+// recorded from the server chat log ([Join Announcement]).
+func (s *Service) lastPlayerJoinAt(clusterName string) *time.Time {
+	if s.db == nil {
+		return nil
+	}
+	var row model.PlayerLog
+	err := s.db.Where(
+		"cluster_name = ? AND (action = ? OR action = ?)",
+		clusterName, "[JoinAnnouncement]", "[Join Announcement]",
+	).Order("created_at DESC").First(&row).Error
+	if err != nil || row.CreatedAt.IsZero() {
+		return nil
+	}
+	t := row.CreatedAt
+	return &t
 }
 
 // Save upserts an auto-check task and wakes the scheduler so the new setting
@@ -323,14 +346,6 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 			"check_type":   input.CheckType,
 			"idle_days":    input.IdleDays,
 		}
-		if input.CheckType == CheckTypeIdleReset {
-			// Starting a new idle countdown when the feature is enabled avoids
-			// resetting immediately based on stale state from before it was off.
-			if input.Enable == 1 && existing.Enable == 0 {
-				now := time.Now()
-				updates["last_active_at"] = &now
-			}
-		}
 		if err := s.db.Model(&model.AutoCheck{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
 			return nil, err
 		}
@@ -347,11 +362,6 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 	}
 
 	input.ID = 0
-	if input.CheckType == CheckTypeIdleReset && input.Enable == 1 {
-		now := time.Now()
-		input.LastActiveAt = &now
-		input.LastResetAt = nil
-	}
 	if err := s.db.Create(&input).Error; err != nil {
 		return nil, err
 	}
@@ -597,37 +607,53 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 		return
 	}
 	now := time.Now()
-	if players > 0 {
-		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
-		return
-	}
 
 	var latest model.AutoCheck
 	if err := s.db.First(&latest, task.ID).Error; err != nil {
 		return
 	}
+
+	// The threshold is measured from the last real player join, not from the
+	// in-game day counter: an empty dedicated server is paused, so only wall
+	// clock time since the last join is meaningful.
+	lastJoin := latest.LastJoinAt
+	if joinAt := s.lastPlayerJoinAt(task.ClusterName); joinAt != nil && (lastJoin == nil || joinAt.After(*lastJoin)) {
+		lastJoin = joinAt
+		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_join_at": joinAt})
+	}
+	if players > 0 {
+		if lastJoin == nil {
+			s.updateAutoCheckState(task.ID, map[string]interface{}{"last_join_at": &now})
+		}
+		return
+	}
+	if lastJoin == nil {
+		// No join record yet: start counting from the first idle observation.
+		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_join_at": &now})
+		return
+	}
+
 	days := latest.IdleDays
 	if days <= 0 {
 		days = defaultIdleDays
 	}
-	if latest.LastActiveAt == nil {
-		// Start counting from the first idle observation.
-		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
+	threshold := time.Duration(days) * 24 * time.Hour
+	idleFor := now.Sub(*lastJoin)
+
+	// Do not reset again until a new player joins after the previous reset.
+	if latest.LastResetAt != nil && latest.LastResetAt.After(*lastJoin) {
 		return
 	}
-	idleFor := now.Sub(*latest.LastActiveAt)
-	threshold := time.Duration(days) * 24 * time.Hour
 	if idleFor < threshold {
 		return
 	}
 
-	log.Printf("无人重置: %s 已连续 %s 无人在线（阈值 %d 天），准备重置世界", task.ClusterName, idleFor.Round(time.Minute), days)
+	log.Printf("无人重置: %s 距离上次有玩家进入游戏已 %s（阈值 %d 天），准备重置世界", task.ClusterName, idleFor.Round(time.Minute), days)
 
 	// Re-check right before doing anything irreversible: a player may have
 	// joined between the first check and this point.
 	if players := s.onlinePlayers(task.ClusterName); players != 0 {
 		if players > 0 {
-			s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
 			log.Printf("无人重置: 检测到玩家上线，取消本次重置")
 		}
 		return
@@ -641,7 +667,6 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 	// the reset command.
 	if players := s.onlinePlayers(task.ClusterName); players != 0 {
 		if players > 0 {
-			s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
 			log.Printf("无人重置: 备份期间有玩家上线，取消本次重置")
 		}
 		return
@@ -653,8 +678,7 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 	}
 	now = time.Now()
 	s.updateAutoCheckState(task.ID, map[string]interface{}{
-		"last_active_at": &now,
-		"last_reset_at":  &now,
+		"last_reset_at": &now,
 	})
 	log.Printf("无人重置: 已触发世界重置: %s", task.ClusterName)
 }

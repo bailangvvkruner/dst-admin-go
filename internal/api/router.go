@@ -139,7 +139,7 @@ func Register(cfg *config.Config, db *gorm.DB, router *gin.RouterGroup) {
 	playerService := player.NewPlayerService(resolverService)
 	gameArchiveService := gameArchive.NewGameArchive(gameConfigService, levelService, resolverService, patchService)
 	modService := mod.NewModService(db, dstConfigService, resolverService)
-	autoCheckService := autoCheck.NewService(db, gameProcess, updateService, dstConfigService, levelConfigUtils, resolverService, modService)
+	autoCheckService := autoCheck.NewService(db, gameProcess, updateService, dstConfigService, levelConfigUtils, resolverService, modService, playerService, backupService)
 	scheduleService := schedule.NewScheduleService(db, gameProcess, backupService, updateService, dstConfigService)
 	tmiService := tmi.NewService(cfg, db, dstConfigService, resolverService, gameProcess)
 

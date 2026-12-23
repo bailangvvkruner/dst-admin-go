@@ -9,10 +9,12 @@ import (
 
 	"dst-admin-go/internal/model"
 	"dst-admin-go/internal/service/archive"
+	"dst-admin-go/internal/service/backup"
 	"dst-admin-go/internal/service/dstConfig"
 	"dst-admin-go/internal/service/game"
 	"dst-admin-go/internal/service/levelConfig"
 	"dst-admin-go/internal/service/mod"
+	"dst-admin-go/internal/service/player"
 	"dst-admin-go/internal/service/update"
 
 	"gorm.io/gorm"
@@ -22,12 +24,16 @@ const (
 	CheckTypeUpdateGame = "UPDATE_GAME"
 	CheckTypeLevelMod   = "LEVEL_MOD"
 	CheckTypeLevelDown  = "LEVEL_DOWN"
+	CheckTypeIdleReset  = "IDLE_RESET"
 )
 
 const (
-	defaultInterval = 5
-	pollInterval    = 30 * time.Second
-	initialDelay    = 10 * time.Second
+	defaultInterval     = 5
+	defaultIdleInterval = 10
+	defaultIdleDays     = 7
+	maxIdleDays         = 3650
+	pollInterval        = 30 * time.Second
+	initialDelay        = 10 * time.Second
 )
 
 // Service restores the automatic maintenance features of the panel:
@@ -40,6 +46,8 @@ type Service struct {
 	levelConfig   *levelConfig.LevelConfigUtils
 	resolver      *archive.PathResolver
 	modService    *mod.ModService
+	playerService *player.PlayerService
+	backupService *backup.BackupService
 
 	lastRun  sync.Map // task key -> time.Time
 	running  sync.Map // task key -> struct{}
@@ -56,6 +64,8 @@ func NewService(
 	levelConfigUtils *levelConfig.LevelConfigUtils,
 	resolver *archive.PathResolver,
 	modService *mod.ModService,
+	playerService *player.PlayerService,
+	backupService *backup.BackupService,
 ) *Service {
 	s := &Service{
 		db:            db,
@@ -65,6 +75,8 @@ func NewService(
 		levelConfig:   levelConfigUtils,
 		resolver:      resolver,
 		modService:    modService,
+		playerService: playerService,
+		backupService: backupService,
 		wakeCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
 	}
@@ -84,6 +96,10 @@ func taskKey(task *model.AutoCheck) string {
 	return fmt.Sprintf("%d|%s|%s", task.ID, task.CheckType, task.Uuid)
 }
 
+func idleResetUUID(clusterName string) string {
+	return CheckTypeIdleReset + "_" + clusterName
+}
+
 func template(clusterName, levelName, uuid, checkType string) model.AutoCheck {
 	return model.AutoCheck{
 		ClusterName:  clusterName,
@@ -95,6 +111,19 @@ func template(clusterName, levelName, uuid, checkType string) model.AutoCheck {
 		Sleep:        5,
 		Interval:     defaultInterval,
 		CheckType:    checkType,
+	}
+}
+
+func idleResetTemplate(clusterName string) model.AutoCheck {
+	return model.AutoCheck{
+		ClusterName: clusterName,
+		Uuid:        idleResetUUID(clusterName),
+		Enable:      0,
+		Times:       1,
+		Sleep:       5,
+		Interval:    defaultIdleInterval,
+		IdleDays:    defaultIdleDays,
+		CheckType:   CheckTypeIdleReset,
 	}
 }
 
@@ -111,6 +140,9 @@ func mergeRow(dst *model.AutoCheck, src *model.AutoCheck) {
 	dst.Times = src.Times
 	dst.Sleep = src.Sleep
 	dst.Interval = src.Interval
+	dst.IdleDays = src.IdleDays
+	dst.LastActiveAt = src.LastActiveAt
+	dst.LastResetAt = src.LastResetAt
 	if strings.TrimSpace(src.Uuid) != "" {
 		dst.Uuid = src.Uuid
 	}
@@ -142,12 +174,15 @@ func (s *Service) List(clusterName, checkType string) ([]model.AutoCheck, error)
 			result = append(result, template(clusterName, lv.Name, lv.File, CheckTypeLevelDown))
 		}
 		result = append(result, template(clusterName, "", CheckTypeUpdateGame+"_"+clusterName, CheckTypeUpdateGame))
+		result = append(result, idleResetTemplate(clusterName))
 	case CheckTypeUpdateGame:
 		result = append(result, template(clusterName, "", CheckTypeUpdateGame+"_"+clusterName, CheckTypeUpdateGame))
 	case CheckTypeLevelDown, CheckTypeLevelMod:
 		for _, lv := range levels {
 			result = append(result, template(clusterName, lv.Name, lv.File, checkType))
 		}
+	case CheckTypeIdleReset:
+		result = append(result, idleResetTemplate(clusterName))
 	default:
 		return []model.AutoCheck{}, nil
 	}
@@ -188,6 +223,10 @@ func (s *Service) List(clusterName, checkType string) ([]model.AutoCheck, error)
 				}
 				continue
 			}
+			if result[i].CheckType == CheckTypeIdleReset {
+				matched = row
+				break
+			}
 			if row.Uuid == result[i].Uuid {
 				matched = row
 				break
@@ -216,6 +255,19 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 	if input.CheckType == CheckTypeUpdateGame && strings.TrimSpace(input.Uuid) == "" {
 		input.Uuid = CheckTypeUpdateGame + "_" + input.ClusterName
 	}
+	if input.CheckType == CheckTypeIdleReset {
+		input.LevelName = ""
+		input.Uuid = idleResetUUID(input.ClusterName)
+		if input.IdleDays <= 0 {
+			input.IdleDays = defaultIdleDays
+		}
+		if input.IdleDays > maxIdleDays {
+			return nil, fmt.Errorf("idleDays must be %d or fewer", maxIdleDays)
+		}
+		if input.Interval <= 0 {
+			input.Interval = defaultIdleInterval
+		}
+	}
 	if (input.CheckType == CheckTypeLevelDown || input.CheckType == CheckTypeLevelMod) && strings.TrimSpace(input.Uuid) == "" {
 		levelCfg, err := s.levelConfig.GetLevelConfig(input.ClusterName)
 		if err == nil && levelCfg != nil {
@@ -232,7 +284,11 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 		return nil, fmt.Errorf("uuid is required")
 	}
 	if input.Interval <= 0 {
-		input.Interval = defaultInterval
+		if input.CheckType == CheckTypeIdleReset {
+			input.Interval = defaultIdleInterval
+		} else {
+			input.Interval = defaultInterval
+		}
 	}
 	if input.Times <= 0 {
 		input.Times = 1
@@ -255,7 +311,7 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 		if input.CheckType == CheckTypeUpdateGame && strings.TrimSpace(existing.Uuid) != "" {
 			input.Uuid = existing.Uuid
 		}
-		if err := s.db.Model(&model.AutoCheck{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{
+		updates := map[string]interface{}{
 			"cluster_name": input.ClusterName,
 			"level_name":   input.LevelName,
 			"uuid":         input.Uuid,
@@ -265,7 +321,17 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 			"sleep":        input.Sleep,
 			"interval":     input.Interval,
 			"check_type":   input.CheckType,
-		}).Error; err != nil {
+			"idle_days":    input.IdleDays,
+		}
+		if input.CheckType == CheckTypeIdleReset {
+			// Starting a new idle countdown when the feature is enabled avoids
+			// resetting immediately based on stale state from before it was off.
+			if input.Enable == 1 && existing.Enable == 0 {
+				now := time.Now()
+				updates["last_active_at"] = &now
+			}
+		}
+		if err := s.db.Model(&model.AutoCheck{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
 			return nil, err
 		}
 		var saved model.AutoCheck
@@ -281,6 +347,11 @@ func (s *Service) Save(input model.AutoCheck) (*model.AutoCheck, error) {
 	}
 
 	input.ID = 0
+	if input.CheckType == CheckTypeIdleReset && input.Enable == 1 {
+		now := time.Now()
+		input.LastActiveAt = &now
+		input.LastResetAt = nil
+	}
 	if err := s.db.Create(&input).Error; err != nil {
 		return nil, err
 	}
@@ -367,6 +438,8 @@ func (s *Service) maybeRun(task model.AutoCheck, key string) {
 		s.checkLevelDown(&latest)
 	case CheckTypeLevelMod:
 		s.checkLevelMod(&latest)
+	case CheckTypeIdleReset:
+		s.checkIdleReset(&latest)
 	}
 }
 
@@ -494,6 +567,96 @@ func (s *Service) checkLevelDown(task *model.AutoCheck) {
 	if err := s.gameProcess.Start(task.ClusterName, task.Uuid); err != nil {
 		log.Printf("自动宕机恢复启动失败: %s: %v", task.Uuid, err)
 	}
+}
+
+func (s *Service) updateAutoCheckState(id uint, state map[string]interface{}) {
+	if err := s.db.Model(&model.AutoCheck{}).Where("id = ?", id).Updates(state).Error; err != nil {
+		log.Printf("自动维护: 更新闲置重置状态失败: id=%d err=%v", id, err)
+	}
+}
+
+func (s *Service) onlinePlayers(clusterName string) int {
+	if s.playerService == nil || s.gameProcess == nil {
+		return -1
+	}
+	return len(s.playerService.GetPlayerAllList(clusterName, s.gameProcess))
+}
+
+func (s *Service) checkIdleReset(task *model.AutoCheck) {
+	if s.gameProcess == nil || s.playerService == nil {
+		return
+	}
+	// The dedicated server's console is only available while Master is running.
+	ok, err := s.gameProcess.Status(task.ClusterName, "Master")
+	if err != nil || !ok {
+		return
+	}
+
+	players := s.onlinePlayers(task.ClusterName)
+	if players < 0 {
+		return
+	}
+	now := time.Now()
+	if players > 0 {
+		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
+		return
+	}
+
+	var latest model.AutoCheck
+	if err := s.db.First(&latest, task.ID).Error; err != nil {
+		return
+	}
+	days := latest.IdleDays
+	if days <= 0 {
+		days = defaultIdleDays
+	}
+	if latest.LastActiveAt == nil {
+		// Start counting from the first idle observation.
+		s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
+		return
+	}
+	idleFor := now.Sub(*latest.LastActiveAt)
+	threshold := time.Duration(days) * 24 * time.Hour
+	if idleFor < threshold {
+		return
+	}
+
+	log.Printf("无人重置: %s 已连续 %s 无人在线（阈值 %d 天），准备重置世界", task.ClusterName, idleFor.Round(time.Minute), days)
+
+	// Re-check right before doing anything irreversible: a player may have
+	// joined between the first check and this point.
+	if players := s.onlinePlayers(task.ClusterName); players != 0 {
+		if players > 0 {
+			s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
+			log.Printf("无人重置: 检测到玩家上线，取消本次重置")
+		}
+		return
+	}
+
+	if s.backupService != nil {
+		log.Printf("无人重置: 重置前自动备份存档: %s", task.ClusterName)
+		s.backupService.CreateBackup(task.ClusterName, "")
+	}
+	// Check once more after the backup (which can take seconds) before sending
+	// the reset command.
+	if players := s.onlinePlayers(task.ClusterName); players != 0 {
+		if players > 0 {
+			s.updateAutoCheckState(task.ID, map[string]interface{}{"last_active_at": &now})
+			log.Printf("无人重置: 备份期间有玩家上线，取消本次重置")
+		}
+		return
+	}
+
+	if err := s.gameProcess.Command(task.ClusterName, "Master", "c_regenerateworld()"); err != nil {
+		log.Printf("无人重置: 发送重置命令失败: %s: %v", task.ClusterName, err)
+		return
+	}
+	now = time.Now()
+	s.updateAutoCheckState(task.ID, map[string]interface{}{
+		"last_active_at": &now,
+		"last_reset_at":  &now,
+	})
+	log.Printf("无人重置: 已触发世界重置: %s", task.ClusterName)
 }
 
 func (s *Service) checkLevelMod(task *model.AutoCheck) {

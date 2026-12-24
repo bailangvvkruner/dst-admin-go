@@ -3,6 +3,7 @@ package autoCheck
 import (
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -596,15 +597,19 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 	if s.gameProcess == nil || s.playerService == nil {
 		return
 	}
-	// The dedicated server's console is only available while Master is running.
-	ok, err := s.gameProcess.Status(task.ClusterName, "Master")
-	if err != nil || !ok {
-		return
+	// The timer is wall-clock based and must keep running even when the world
+	// has been stopped: an empty or stopped DST server never advances in-game
+	// time, so counting game days would never trigger.
+	masterRunning, err := s.gameProcess.Status(task.ClusterName, "Master")
+	if err != nil {
+		masterRunning = false
 	}
-
-	players := s.onlinePlayers(task.ClusterName)
-	if players < 0 {
-		return
+	players := 0
+	if masterRunning {
+		players = s.onlinePlayers(task.ClusterName)
+		if players < 0 {
+			return
+		}
 	}
 	now := time.Now()
 
@@ -652,10 +657,7 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 
 	// Re-check right before doing anything irreversible: a player may have
 	// joined between the first check and this point.
-	if players := s.onlinePlayers(task.ClusterName); players != 0 {
-		if players > 0 {
-			log.Printf("无人重置: 检测到玩家上线，取消本次重置")
-		}
+	if !s.idleResetHasNoPlayers(task.ClusterName, "重置前") {
 		return
 	}
 
@@ -665,11 +667,23 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 	}
 	// Check once more after the backup (which can take seconds) before sending
 	// the reset command.
-	if players := s.onlinePlayers(task.ClusterName); players != 0 {
-		if players > 0 {
-			log.Printf("无人重置: 备份期间有玩家上线，取消本次重置")
-		}
+	if !s.idleResetHasNoPlayers(task.ClusterName, "备份期间") {
 		return
+	}
+
+	if ok, _ := s.gameProcess.Status(task.ClusterName, "Master"); !ok {
+		log.Printf("无人重置: %s 世界当前未运行，启动世界后执行重置", task.ClusterName)
+		if err := s.gameProcess.StartAll(task.ClusterName); err != nil {
+			log.Printf("无人重置: 启动世界失败: %s: %v", task.ClusterName, err)
+			return
+		}
+		if !s.waitForMasterReady(task.ClusterName, 2*time.Minute) {
+			log.Printf("无人重置: 等待 Master 就绪超时，将在下次检查时重试: %s", task.ClusterName)
+			return
+		}
+		if !s.idleResetHasNoPlayers(task.ClusterName, "启动期间") {
+			return
+		}
 	}
 
 	if err := s.gameProcess.Command(task.ClusterName, "Master", "c_regenerateworld()"); err != nil {
@@ -681,6 +695,63 @@ func (s *Service) checkIdleReset(task *model.AutoCheck) {
 		"last_reset_at": &now,
 	})
 	log.Printf("无人重置: 已触发世界重置: %s", task.ClusterName)
+}
+
+// idleResetHasNoPlayers returns true when no real player is online. A stopped
+// Master cannot be queried but also has no online players.
+func (s *Service) idleResetHasNoPlayers(clusterName, stage string) bool {
+	ok, err := s.gameProcess.Status(clusterName, "Master")
+	if err != nil || !ok {
+		return true
+	}
+	players := s.onlinePlayers(clusterName)
+	if players == 0 {
+		return true
+	}
+	if players > 0 {
+		log.Printf("无人重置: %s检测到玩家上线，取消本次重置", stage)
+	}
+	return false
+}
+
+// waitForMasterReady waits until the freshly started Master console has loaded
+// the world and is ready to accept console commands.
+func (s *Service) waitForMasterReady(clusterName string, timeout time.Duration) bool {
+	start := time.Now()
+	deadline := start.Add(timeout)
+	logPath := ""
+	if s.resolver != nil {
+		logPath = s.resolver.ServerLogPath(clusterName, "Master")
+	}
+	for time.Now().Before(deadline) {
+		time.Sleep(2 * time.Second)
+		ok, err := s.gameProcess.Status(clusterName, "Master")
+		if err != nil || !ok {
+			continue
+		}
+		if logPath == "" {
+			// No log resolver available: give the world enough time to load.
+			if time.Since(start) >= 30*time.Second {
+				return true
+			}
+			continue
+		}
+		info, err := os.Stat(logPath)
+		if err != nil || info.ModTime().Before(start) {
+			continue
+		}
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			continue
+		}
+		text := string(data)
+		if strings.Contains(text, "Sim paused") || strings.Contains(text, "Sim unpaused") {
+			// Let mod/main initialization finish before using the console.
+			time.Sleep(3 * time.Second)
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) checkLevelMod(task *model.AutoCheck) {
